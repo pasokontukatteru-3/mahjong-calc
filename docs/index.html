@@ -220,6 +220,17 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
       <p class="note">1,000点単位は、100点棒・500点棒を使わない遊び方向けです。持ち点は千点単位で入力し（42 → 42,000点）、点数計算の支払いは1,000点に切り上げます。</p>
     </div>
   </details>
+  <details id="d-bk">
+    <summary>バックアップ</summary>
+    <div class="body">
+      <p class="note">記録はこの端末の中だけに保存されています。ファイルに書き出しておくと、機種変更やデータ消去のあとでも戻せます。</p>
+      <button type="button" class="ghost wide" data-a="bkOut" data-v="">ファイルに書き出す</button>
+      <button type="button" class="ghost wide" data-a="bkIn" data-v="">ファイルから読み込む</button>
+      <input type="file" id="bkfile" accept=".json,application/json" aria-label="バックアップファイル" hidden>
+      <p id="bkmsg" class="note" role="status"></p>
+      <p class="note">読み込みでは、この端末にない対局だけを追加します。今ある記録は消えません。ファイルには名前と戦績が入っています。</p>
+    </div>
+  </details>
   <details id="d-qr">
     <summary>QRコードで共有</summary>
     <div class="body">
@@ -332,6 +343,41 @@ function settle(points, cfg) {
   }
   return { res: res, rank: rank, order: order };
 }
+
+// 戦績の絞り込み。卓の人数以上を選んだら「その中だけで打った対局」、少なければ「全員が入っている対局」
+function matchMembers(names, sel) {
+  if (!sel.length) return true;
+  const has = function (list) { return function (x) { return list.indexOf(x) >= 0; }; };
+  return sel.length >= names.length ? names.every(has(sel)) : sel.every(has(names));
+}
+
+// ---- バックアップの検査。形の合わないものは null を返す ----
+function isNums(a, n) { return Array.isArray(a) && a.length === n && a.every(function (x) { return typeof x === 'number' && isFinite(x); }); }
+function cleanNames(a) {
+  return Array.isArray(a) && (a.length === 3 || a.length === 4) && a.every(function (x) { return typeof x === 'string' && x; })
+    ? a.map(function (x) { return x.slice(0, 10); }) : null;
+}
+function cleanGames(a, n) {
+  if (!Array.isArray(a)) return null;
+  const out = [];
+  for (const g of a) {
+    if (!g || !isNums(g.res, n) || (g.pts && !isNums(g.pts, n))) return null;
+    const o = { res: g.res.slice() };
+    if (g.pts) o.pts = g.pts.slice();
+    if (Number.isFinite(g.t)) o.t = g.t;
+    out.push(o);
+  }
+  return out;
+}
+function cleanMatch(a) {
+  const names = a && cleanNames(a.names), games = names && cleanGames(a.games, names.length);
+  if (!games || !Number.isFinite(a.id) || !Number.isFinite(a.date)) return null;
+  return {
+    id: a.id, date: a.date, names: names, games: games,
+    chips: isNums(a.chips, names.length) ? a.chips.slice() : new Array(names.length).fill(0),
+    rate: Number(a.rate) || 0, chipPt: Number(a.chipPt) || 0
+  };
+}
 </script>
 
 <script>
@@ -378,7 +424,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false },
-  arm: null, pending: null
+  arm: null, pending: null, filter: []
 };
 
 (function load() {
@@ -411,7 +457,90 @@ const S = {
 function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({ players: S.players, rules: S.rules, cfg: S.cfg, ses: S.ses, roster: S.roster, archive: S.archive, opts: S.opts }));
-  } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+}
+
+// ---- バックアップ ----
+function backupText() {
+  return JSON.stringify({ app: 'mahjong-calc', version: 1, savedAt: Date.now(),
+    data: { players: S.players, rules: S.rules, cfg: S.cfg, ses: S.ses, roster: S.roster, archive: S.archive, opts: S.opts } });
+}
+function bkMsg(t) { $('#bkmsg').textContent = t; }
+function exportBackup() {
+  const d = new Date(), p2 = function (x) { return String(x).padStart(2, '0'); };
+  const name = 'mahjong-backup-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + '.json';
+  const text = backupText();
+  const download = function () {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' })), a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    bkMsg('「' + name + '」を書き出しました。ダウンロード先にあるか確認してください。');
+  };
+  let file = null;
+  try { file = new File([text], name, { type: 'application/json' }); } catch (e) {}
+  const touch = window.matchMedia && matchMedia('(pointer: coarse)').matches; // スマホは共有画面から保存先を選ぶ
+  if (touch && file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file] }).then(function () { bkMsg('書き出しました。保存先にファイルがあるか確認してください。'); }, function (e) {
+      if (e && e.name === 'AbortError') bkMsg('書き出しをやめました。'); else download();
+    });
+  } else download();
+}
+function importBackup(text) {
+  let j = null;
+  try { j = JSON.parse(text); } catch (e) {}
+  const d = j && j.app === 'mahjong-calc' && j.data;
+  if (!d || !Array.isArray(d.archive)) return bkMsg('このアプリのバックアップではないようです。何も変更していません。');
+  const list = d.archive.map(cleanMatch);
+  if (list.some(function (x) { return !x; })) return bkMsg('ファイルが壊れているようです。何も変更していません。');
+
+  const before = { archive: S.archive, roster: S.roster, ses: S.ses, cfg: S.cfg, rules: S.rules, opts: S.opts, players: S.players };
+  const busy = function (s) { return s.games.length > 0 || s.chips.some(function (x) { return x !== 0; }); };
+  const fresh = !S.archive.length && !busy(S.ses[3]) && !busy(S.ses[4]); // 記録のない端末なら設定も戻す
+  const ids = {};
+  S.archive.forEach(function (a) { ids[a.id] = true; });
+  const add = list.filter(function (a) { if (ids[a.id]) return false; ids[a.id] = true; return true; });
+  S.archive = S.archive.concat(add).sort(function (a, b) { return a.date - b.date || a.id - b.id; });
+  S.roster = S.roster.slice();
+  (Array.isArray(d.roster) ? d.roster : []).forEach(function (x) { if (typeof x === 'string') addRoster(x); });
+
+  let resumed = 0, skipped = 0;
+  S.ses = Object.assign({}, S.ses);
+  [3, 4].forEach(function (n) {
+    const s = d.ses && d.ses[n], names = s && cleanNames(s.names), games = names && names.length === n && cleanGames(s.games, n);
+    if (!games || !isNums(s.chips, n) || !busy(s)) return;
+    if (JSON.stringify(games.map(function (g) { return g.res; })) === JSON.stringify(S.ses[n].games.map(function (g) { return g.res; }))) return;
+    if (busy(S.ses[n])) { skipped++; return; } // 進行中の対局は上書きしない
+    S.ses[n] = { names: names, games: games, chips: s.chips.slice() }; resumed++;
+  });
+  if (fresh) {
+    const bools = function (cur, src) {
+      const o = Object.assign({}, cur);
+      for (const k in o) if (src && typeof src[k] === 'boolean') o[k] = src[k];
+      return o;
+    };
+    S.rules = bools(S.rules, d.rules); S.opts = bools(S.opts, d.opts);
+    if (d.players === 3 || d.players === 4) S.players = d.players;
+    S.cfg = Object.assign({}, S.cfg);
+    [3, 4].forEach(function (n) {
+      const c = d.cfg && d.cfg[n], o = Object.assign({}, S.cfg[n]);
+      if (!c) return;
+      ['start', 'ret', 'rate', 'chipPt'].forEach(function (k) { if (Number.isFinite(c[k])) o[k] = c[k]; });
+      if (isNums(c.uma, n)) o.uma = c.uma.slice();
+      if (['none', 'half', '5-6', '4-5', 'up', 'down'].indexOf(c.round) >= 0) o.round = c.round;
+      if (c.tie === 'split' || c.tie === 'seat') o.tie = c.tie;
+      S.cfg[n] = o;
+    });
+  }
+  if (!save()) { // 保存できなければ元に戻す
+    Object.assign(S, before);
+    return bkMsg('端末に保存できませんでした。何も変更していません。');
+  }
+  buildSettle();
+  render();
+  bkMsg((add.length ? add.length + '件の対局を追加しました。' : '追加する対局はありませんでした。') +
+    (resumed ? '進行中の対局も戻しました。' : '') + (skipped ? 'ファイル内の進行中の対局は、この端末に進行中の対局があるため読み込んでいません。' : ''));
 }
 
 const $ = function (q) { return document.querySelector(q); };
@@ -658,14 +787,38 @@ function sessionTable(names, games, chips, rate, chipPt, deletable) {
 }
 
 // 名前ごとの通算。保存済みの対局のうち、いま選んでいる人数（四麻／三麻）のものを集計する
-function statsHTML() {
-  const n = S.players, map = {}, order = [];
-  let anyRate = false;
+function statsPeople() { // いまの人数の対局に出てくる名前（半荘の多い順）
+  const cnt = {};
   S.archive.forEach(function (a) {
-    if (a.names.length !== n) return;
+    if (a.names.length === S.players) a.names.forEach(function (nm) { cnt[nm] = (cnt[nm] || 0) + a.games.length; });
+  });
+  return Object.keys(cnt).sort(function (x, y) { return cnt[y] - cnt[x]; });
+}
+function activeFilter() { // もう一方の人数にしかいない名前は無視する
+  const people = statsPeople();
+  return S.filter.filter(function (nm) { return people.indexOf(nm) >= 0; });
+}
+function filterHTML(sel) {
+  const n = S.players;
+  const msg = !sel.length ? '名前を選ぶと、そのメンバーの戦績に絞れます。'
+    : sel.length >= n ? '選んだ' + sel.length + '人の中だけで打った対局の戦績です。'
+    : (sel.length === 1 ? esc(sel[0]) + 'さんが入った対局' : '選んだ' + sel.length + '人が全員入った対局') + 'の戦績です。' + n + '人以上選ぶと、そのメンバーの中だけの戦績になります。';
+  return '<div class="lbl">メンバーで絞る<div class="chips" role="group" aria-label="メンバーで絞る">' +
+    '<button type="button" class="chip" data-a="filtAll" data-v="" aria-pressed="' + !sel.length + '">全員</button>' +
+    statsPeople().map(function (nm) {
+      return '<button type="button" class="chip" data-a="filt" data-v="' + esc(nm) + '" aria-pressed="' + (sel.indexOf(nm) >= 0) + '">' + esc(nm) + '</button>';
+    }).join('') + '</div></div><p class="note">' + msg + '</p>';
+}
+function statsHTML(sel) {
+  const n = S.players, map = {}, order = [];
+  let anyRate = false, total = 0;
+  S.archive.forEach(function (a) {
+    if (a.names.length !== n || !matchMembers(a.names, sel)) return;
+    total += a.games.length;
     const chips = Array.isArray(a.chips) ? a.chips : [], rate = Number(a.rate) || 0, chipPt = Number(a.chipPt) || 0;
     if (rate > 0) anyRate = true;
     a.names.forEach(function (nm, i) {
+      if (sel.length && sel.indexOf(nm) < 0) return;
       if (!map[nm]) { map[nm] = { games: 0, pt: 0, yen: 0, ranks: new Array(n).fill(0), rankSum: 0, ranked: 0 }; order.push(nm); }
       const s = map[nm];
       let ses = Math.round((chips[i] || 0) * chipPt * 10);
@@ -679,17 +832,19 @@ function statsHTML() {
       s.pt += ses; s.yen += Math.round(ses * rate / 10);
     });
   });
-  if (!order.length) return '';
+  if (!statsPeople().length) return '';
   order.sort(function (x, y) { return map[y].pt - map[x].pt; });
   const mode = n === 4 ? '四麻' : '三麻';
-  return '<details id="d-stats"><summary>通算成績（' + mode + '）</summary><div class="body"><div class="scroll"><table class="stats"><thead><tr>' +
+  return '<details id="d-stats"><summary>通算成績（' + mode + '）</summary><div class="body">' + filterHTML(sel) +
+    (!order.length ? '<p class="empty">このメンバーでの対局はまだありません。</p></div></details>' :
+    '<p class="note">対象：' + total + '半荘</p><div class="scroll"><table class="stats"><thead><tr>' +
     '<th>名前</th><th>半荘</th><th>合計</th><th>平均順位</th><th>' + (n === 4 ? '1-2-3-4位' : '1-2-3位') + '</th>' + (anyRate ? '<th>金額</th>' : '') + '</tr></thead><tbody>' +
     order.map(function (nm) {
       const s = map[nm];
       return '<tr><td>' + esc(nm) + '</td><td>' + s.games + '</td><td>' + ptCell(s.pt) + '</td><td>' + (s.ranked ? (s.rankSum / s.ranked).toFixed(2) : '—') + '</td><td>' + s.ranks.join('-') + '</td>' +
         (anyRate ? '<td><span class="pts' + (s.yen < 0 ? ' neg' : '') + '">' + signed(s.yen, '') + '</span></td>' : '') + '</tr>';
     }).join('') + '</tbody></table></div>' +
-    '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同点は同じ順位として数えます。' + (n === 4 ? '三麻' : '四麻') + 'の成績は右上で切り替えると見られます。</p></div></details>';
+    '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同点は同じ順位として数えます。' + (n === 4 ? '三麻' : '四麻') + 'の成績は右上で切り替えると見られます。</p></div></details>');
 }
 
 function renderHistory() {
@@ -699,8 +854,11 @@ function renderHistory() {
   if (!S.archive.length) {
     html += '<p class="empty">保存した対局はまだありません。「精算」で半荘を記録し、「この対局を履歴に保存して終了」を押すと、日付ごとにここへ残ります。</p>';
   } else {
-    html += statsHTML() || '<p class="note">' + (S.players === 4 ? '四麻' : '三麻') + 'の対局はまだ保存されていません。</p>';
-    html += S.archive.slice().reverse().map(function (a) {
+    const sel = activeFilter();
+    html += statsHTML(sel) || '<p class="note">' + (S.players === 4 ? '四麻' : '三麻') + 'の対局はまだ保存されていません。</p>';
+    html += S.archive.filter(function (a) { // 絞り込み中は一覧も同じ条件にする
+      return !sel.length || (a.names.length === S.players && matchMembers(a.names, sel));
+    }).reverse().map(function (a) {
       const chips = Array.isArray(a.chips) ? a.chips : new Array(a.names.length).fill(0);
       const t = sessionTable(a.names, a.games, chips, Number(a.rate) || 0, Number(a.chipPt) || 0, false);
       const armed = S.arm === 'hdel' + a.id;
@@ -850,6 +1008,10 @@ const A = {
     ch[Number(p[0])] = clamp(ch[Number(p[0])] + Number(p[1]), -999, 999);
   },
   addName: function () { const el = $('#newname'); addRoster(el.value); el.value = ''; renderNames(); },
+  bkOut: exportBackup,
+  bkIn: function () { $('#bkfile').click(); },
+  filt: function (v) { const i = S.filter.indexOf(v); if (i < 0) S.filter.push(v); else S.filter.splice(i, 1); },
+  filtAll: function () { S.filter = []; },
   rmName: function (v) { S.roster.splice(Number(v), 1); renderNames(); }
 };
 
@@ -919,6 +1081,12 @@ function commitName(el) {
 }
 document.addEventListener('change', function (e) {
   const el = e.target;
+  if (el.id === 'bkfile') {
+    const f = el.files[0];
+    if (f) f.text().then(importBackup, function () { bkMsg('ファイルを読めませんでした。何も変更していません。'); });
+    el.value = ''; // 同じファイルをもう一度選べるように
+    return;
+  }
   if (el.tagName === 'INPUT' && el.classList.contains('nm')) commitName(el);
 });
 document.addEventListener('focusout', function (e) {
