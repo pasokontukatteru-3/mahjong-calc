@@ -112,6 +112,9 @@ details .seg button[aria-pressed="true"], details .chip[aria-pressed="true"] { b
 input, select { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 6px 10px; }
 input.pt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 16px; }
 input.nm { font-size: 16px; }
+.ptw { position: relative; min-width: 0; }
+.ptw input.pt { padding-left: 42px; }
+.pm { position: absolute; left: 1px; top: 1px; bottom: 1px; width: 38px; border: 0; border-right: 1px solid var(--line); border-radius: 7px 0 0 7px; background: none; color: var(--felt); font-size: 17px; font-weight: 700; padding: 0; }
 details input, details select { background: var(--bg); font-size: 16px; }
 .unit { color: var(--muted); font-size: 12px; }
 .nmw { min-width: 0; }
@@ -154,6 +157,8 @@ table.stats th, table.stats td { padding-inline: 5px; }
 small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
 .hsum { display: block; margin-top: 4px; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .hsum .pts { margin-right: 8px; }
+.up { min-height: 32px; padding: 2px 9px; font-size: 12px; color: var(--felt); border-color: var(--felt); white-space: nowrap; }
+.tobi { display: flex; flex-direction: column; gap: 8px; }
 .wide { width: 100%; min-height: 42px; }
 .empty { border: 1px dashed var(--line); border-radius: var(--r); padding: 16px; color: var(--muted); font-size: 13px; text-align: center; margin: 0; }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -182,6 +187,7 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
       <div id="rows" class="stack" style="gap:8px"></div>
       <div id="sum" class="sum"></div>
       <ul id="preview" class="preview"></ul>
+      <div id="tobi" class="tobi" hidden></div>
       <button type="button" class="primary" id="rec" data-a="record" data-v="">この半荘を記録</button>
     </div>
     <div class="stack">
@@ -314,9 +320,12 @@ function roundK(p, mode) {
   const up = mode === '5-6' ? r >= 6 : mode === '4-5' ? r >= 5 : mode === 'up' ? r > 0 : false;
   return s * (q + (up ? 1 : 0)) * 10;
 }
-function settle(points, cfg) {
-  const n = points.length;
-  const order = points.map(function (p, i) { return i; }).sort(function (a, b) { return points[b] - points[a] || a - b; });
+// opt: {ord: 飛んだ人どうしの順位（席番号を上位から）, by: 席ごとの「飛ばした人」の席番号}。どちらも省略可
+function busted(points) { return points.map(function (p, i) { return i; }).filter(function (i) { return points[i] < 0; }); }
+function settle(points, cfg, opt) {
+  const n = points.length, ord = (opt && opt.ord) || null, by = (opt && opt.by) || [];
+  const fixed = function (a, b) { return ord && ord.indexOf(a) >= 0 && ord.indexOf(b) >= 0; };
+  const order = points.map(function (p, i) { return i; }).sort(function (a, b) { return fixed(a, b) ? ord.indexOf(a) - ord.indexOf(b) : points[b] - points[a] || a - b; });
   const res = new Array(n).fill(0), rank = new Array(n);
   let others = 0;
   order.forEach(function (i, k) {
@@ -329,7 +338,7 @@ function settle(points, cfg) {
     let k = 0;
     while (k < n) {
       let e = k;
-      while (e + 1 < n && points[order[e + 1]] === points[order[k]]) e++;
+      while (e + 1 < n && points[order[e + 1]] === points[order[k]] && !fixed(order[e + 1], order[k])) e++;
       if (e > k) {
         const m = e - k + 1;
         let sum = 0;
@@ -341,6 +350,11 @@ function settle(points, cfg) {
       k = e + 1;
     }
   }
+  const tobi = Math.round((Number(cfg.tobi) || 0) * 10); // 飛び賞は飛んだ人ごとに、飛ばした人へ移す
+  if (tobi) busted(points).forEach(function (i) {
+    if (by[i] == null || by[i] === i) return;
+    res[i] -= tobi; res[by[i]] += tobi;
+  });
   return { res: res, rank: rank, order: order };
 }
 
@@ -357,6 +371,17 @@ function cleanNames(a) {
   return Array.isArray(a) && (a.length === 3 || a.length === 4) && a.every(function (x) { return typeof x === 'string' && x; })
     ? a.map(function (x) { return x.slice(0, 10); }) : null;
 }
+// 2人以上が飛んだ半荘の順位と、順位を変えるための情報。おかしければ捨てて、点数順の扱いに戻す
+function cleanTobi(g, o, n) {
+  const seat = function (x) { return Number.isInteger(x) && x >= 0 && x < n; }, c = g.cfg;
+  if (!isNums(g.rank, n) || !g.rank.every(function (x) { return seat(x - 1); })) return;
+  o.rank = g.rank.slice();
+  if (!isNums(g.order, n) || !g.order.every(function (x, k) { return seat(x) && g.order.indexOf(x) === k; })) return;
+  if (!c || !Number.isFinite(c.ret) || !isNums(c.uma, n)) return;
+  o.order = g.order.slice();
+  o.by = g.res.map(function (_, i) { return Array.isArray(g.by) && seat(g.by[i]) ? g.by[i] : null; });
+  o.cfg = { ret: c.ret, uma: c.uma.slice(), round: String(c.round), tie: c.tie === 'split' ? 'split' : 'seat', tobi: Number(c.tobi) || 0 };
+}
 function cleanGames(a, n) {
   if (!Array.isArray(a)) return null;
   const out = [];
@@ -365,6 +390,7 @@ function cleanGames(a, n) {
     const o = { res: g.res.slice() };
     if (g.pts) o.pts = g.pts.slice();
     if (Number.isFinite(g.t)) o.t = g.t;
+    if (g.pts) cleanTobi(g, o, n);
     out.push(o);
   }
   return out;
@@ -408,8 +434,8 @@ const YM_EXCL = [['kokushi', 'kokushi13'], ['suanko', 'suankotanki'], ['churen',
 function mRules() { return { kiriage: true, kazoe: false, wYakuman: false, renpu4: false }; }
 function defCfg(n) {
   return n === 4
-    ? { start: 25000, ret: 30000, uma: [30, 10, -10, -30], round: 'none', tie: 'split', rate: 0, chipPt: 2 }
-    : { start: 35000, ret: 40000, uma: [20, 0, -20], round: 'none', tie: 'seat', rate: 0, chipPt: 2 };
+    ? { start: 25000, ret: 30000, uma: [30, 10, -10, -30], round: 'none', tie: 'split', rate: 0, chipPt: 2, tobi: 0 }
+    : { start: 35000, ret: 40000, uma: [20, 0, -20], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 };
 }
 const FUS = [20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 110];
 const SEATS = '東南西北';
@@ -424,7 +450,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false },
-  arm: null, pending: null, filter: []
+  arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
 (function load() {
@@ -527,6 +553,7 @@ function importBackup(text) {
       const c = d.cfg && d.cfg[n], o = Object.assign({}, S.cfg[n]);
       if (!c) return;
       ['start', 'ret', 'rate', 'chipPt'].forEach(function (k) { if (Number.isFinite(c[k])) o[k] = c[k]; });
+      if ([0, 5, 10, 15, 20, 30].indexOf(c.tobi) >= 0) o.tobi = c.tobi;
       if (isNums(c.uma, n)) o.uma = c.uma.slice();
       if (['none', 'half', '5-6', '4-5', 'up', 'down'].indexOf(c.round) >= 0) o.round = c.round;
       if (c.tie === 'split' || c.tie === 'seat') o.tie = c.tie;
@@ -699,7 +726,8 @@ function buildSettle() {
   S.editName = null;
   $('#rows').innerHTML = ses.names.map(function (nm, i) {
     return '<div class="prow"><span class="seat">' + SEATS[i] + '</span><span class="nmw" id="nmw' + i + '"></span>' +
-      '<input class="pt" id="pt' + n + '_' + i + '" data-i="' + i + '" inputmode="numeric" autocomplete="off" aria-label="' + SEATS[i] + '家の持ち点">' +
+      '<div class="ptw"><button type="button" class="pm" data-pm="' + i + '" aria-label="' + SEATS[i] + '家の持ち点のプラス・マイナスを切り替え">±</button>' +
+      '<input class="pt" id="pt' + n + '_' + i + '" data-i="' + i + '" inputmode="numeric" autocomplete="off" aria-label="' + SEATS[i] + '家の持ち点"></div>' +
       '<span class="unit">' + (S.opts.unit1000 ? ',000点' : '点') + '</span></div>';
   }).join('');
   renderNames();
@@ -720,8 +748,11 @@ function buildSettle() {
       [['split', '順位点を分ける'], ['seat', '起家に近い人が上位']].map(function (o) {
         return '<option value="' + o[0] + '"' + (c.tie === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label></div>' +
-      '<div class="grid2"><label>1ptあたりの金額（0で非表示）<input id="c' + n + '_rate" data-c="rate" type="number" min="0" step="10" value="' + c.rate + '"></label></div>' +
-    '<p class="note">1pt＝1,000点。オカ（返し点と持ち点の差）はトップに入ります。' +
+      '<div class="grid2"><label>1ptあたりの金額（0で非表示）<input id="c' + n + '_rate" data-c="rate" type="number" min="0" step="10" value="' + c.rate + '"></label>' +
+      '<label>飛び賞（1人につき）<select id="c' + n + '_tobi" data-c="tobi">' + [0, 5, 10, 15, 20, 30].map(function (v) {
+        return '<option value="' + v + '"' + (Number(c.tobi) === v ? ' selected' : '') + '>' + (v ? v + 'pt' : 'なし') + '</option>';
+      }).join('') + '</select></label></div>' +
+    '<p class="note">1pt＝1,000点。オカ（返し点と持ち点の差）はトップに入ります。持ち点が0点未満だと飛びです（0点ちょうどは飛びません）。' +
       (n === 4 ? '初期値はMリーグ基準（25,000点持ち30,000点返し・ウマ10-30・同点は順位点を分ける）です。' : '') +
       'ルールの変更は、これから記録する半荘にだけ反映されます。</p>' +
     '<div><button type="button" class="ghost" data-a="cfgReset" data-v="">' + (n === 4 ? 'Mリーグ基準に戻す' : '初期値に戻す') + '</button></div>';
@@ -759,6 +790,20 @@ function setName(i, v) { // 他の席が同じ名前なら入れ替える
 }
 function signed(x, unit) { return (x > 0 ? '+' : x < 0 ? '▲' : '') + fmt(Math.abs(x)) + unit; }
 
+// 飛んだ人が2人以上のとき、1つ上の順位へ上げるボタン。同点で順位を分けているときは先頭の人にも出す
+function upButton(action, key, pts, r, i) {
+  const b = r.order.filter(function (x) { return pts[x] < 0; }), k = b.indexOf(i);
+  if (b.length < 2 || k < 0) return '';
+  const tied = b.some(function (x) { return x !== i && r.rank[x] === r.rank[i]; });
+  if (k === 0 && !tied) return '';
+  const to = r.order.indexOf(i) + (k === 0 ? 1 : 0);
+  return '<button type="button" class="ghost up" data-a="' + action + '" data-v="' + key + i + '">↑' + to + '位に</button>';
+}
+function raised(order, pts, i) {
+  const b = order.filter(function (x) { return pts[x] < 0; }), k = b.indexOf(i);
+  if (k > 0) { b[k] = b[k - 1]; b[k - 1] = i; }
+  return b;
+}
 function hm(t) { const d = new Date(t); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
 function dateStr(t) { return new Date(t).toLocaleDateString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' }); }
 // 半荘ごとの結果と累計の表。各マスの下段は終了時の持ち点
@@ -768,7 +813,7 @@ function sessionTable(names, games, chips, rate, chipPt, deletable) {
     g.res.forEach(function (t, i) { tot[i] += t; });
     const armed = deletable && S.arm === 'del' + gi;
     return '<tr><td>' + (gi + 1) + (g.t ? '<small class="raw">' + hm(g.t) + '</small>' : '') + '</td>' +
-      g.res.map(function (t, i) { return '<td>' + ptCell(t) + (g.pts ? '<small class="raw">' + fmt(g.pts[i]) + '</small>' : '') + '</td>'; }).join('') +
+      g.res.map(function (t, i) { return '<td>' + ptCell(t) + (g.pts ? '<small class="raw">' + fmt(g.pts[i]) + (g.rank && g.pts[i] < 0 ? '<br>' + g.rank[i] + '位' : '') + '</small>' : '') + (deletable && g.cfg ? upButton('gup', gi + ':', g.pts, g, i) : '') + '</td>'; }).join('') +
       '<td class="x">' + (deletable ? '<button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="del" data-v="' + gi + '" aria-label="' + (gi + 1) + '半荘目を消す">' + (armed ? '消す？' : '×') + '</button>' : '') + '</td></tr>';
   }).join('');
   const grand = tot.map(function (t, i) { return t + Math.round(chips[i] * chipPt * 10); });
@@ -825,7 +870,7 @@ function statsHTML(sel) {
       a.games.forEach(function (g) {
         s.games++; ses += g.res[i];
         if (g.pts) { // 同点は同じ順位として数える
-          const r = g.pts.filter(function (p) { return p > g.pts[i]; }).length;
+          const r = g.rank ? g.rank[i] - 1 : g.pts.filter(function (p) { return p > g.pts[i]; }).length;
           s.ranks[r]++; s.rankSum += r + 1; s.ranked++;
         }
       });
@@ -902,16 +947,31 @@ function renderSettle() {
     const pts = vals.map(function (v) { return v === null ? total - known : v; });
     const s = pts.reduce(function (a, b) { return a + b; }, 0);
     if (s !== total) { msg = (s > total ? fmt(s - total) + '点多い' : fmt(total - s) + '点足りない'); isBad = true; }
-    else { S.pending = { pts: pts, r: settle(pts, c) }; msg = '合計が合いました'; }
+    else {
+      if (S.ptsKey !== n + ':' + pts.join()) { // 点数が変わったら順位は決め直し。飛ばした人は、まだ飛んでいる席だけ残す
+        S.ptsKey = n + ':' + pts.join(); S.ord = null;
+        S.by = pts.map(function (p, i) { return p < 0 && S.by[i] != null && S.by[i] < n ? S.by[i] : null; });
+      }
+      S.pending = { pts: pts, r: settle(pts, c, { ord: S.ord, by: S.by }) }; msg = '合計が合いました';
+    }
   }
   sum.className = 'sum' + (isBad ? ' bad' : '');
   sum.innerHTML = '<span>' + msg + '</span><span>合計 ' + fmt(blanks > 1 || bad ? known : (S.pending ? total : known)) + ' / ' + fmt(total) + '点</span>';
   pv.hidden = !S.pending;
+  $('#tobi').hidden = !S.pending;
   if (S.pending) {
     const p = S.pending;
     pv.innerHTML = p.r.order.map(function (i, k) {
-      return '<li><span class="rk">' + p.r.rank[i] + '位</span><span class="nmv">' + esc(ses.names[i]) + '　<span class="unit">' + fmt(p.pts[i]) + '点</span></span>' + ptCell(p.r.res[i]) + '</li>';
+      return '<li><span class="rk">' + p.r.rank[i] + '位</span><span class="nmv">' + esc(ses.names[i]) + '　<span class="unit">' + fmt(p.pts[i]) + '点</span> ' + upButton('up', '', p.pts, p.r, i) + '</span>' + ptCell(p.r.res[i]) + '</li>';
     }).join('');
+    const bs = busted(p.pts), prize = Number(c.tobi) || 0;
+    $('#tobi').innerHTML = (bs.length > 1 ? '<p class="note">' + bs.length + '人が飛びました。「↑」で飛んだ人どうしの順位を変えられます。記録したあとでも変えられます。</p>' : '') +
+      (prize ? bs.map(function (i) {
+        return '<div class="crow"><span class="nmv">' + esc(ses.names[i]) + 'を飛ばした人</span><select data-by="' + i + '" aria-label="' + esc(ses.names[i]) + 'を飛ばした人">' +
+          '<option value="">飛び賞なし</option>' + ses.names.map(function (nm, j) {
+            return j === i ? '' : '<option value="' + j + '"' + (S.by[i] === j ? ' selected' : '') + '>' + esc(nm) + '</option>';
+          }).join('') + '</select></div>';
+      }).join('') + (bs.length ? '<p class="note">選んだ人に、飛び賞 ' + prize + 'pt が移ります。</p>' : '') : '');
   }
   $('#rec').disabled = !S.pending;
 
@@ -974,8 +1034,20 @@ const A = {
   cfgReset: function () { const n = S.players; S.cfg[n] = Object.assign(defCfg(n), { rate: S.cfg[n].rate, chipPt: S.cfg[n].chipPt }); buildSettle(); },
   record: function () {
     if (!S.pending) return;
-    S.ses[S.players].games.push({ pts: S.pending.pts, res: S.pending.r.res, t: Date.now() });
+    const p = S.pending, c = S.cfg[S.players], g = { pts: p.pts, res: p.r.res, t: Date.now() };
+    if (busted(p.pts).length > 1) { // あとで順位を変えられるよう、記録時のルールも残す
+      g.rank = p.r.rank; g.order = p.r.order; g.by = S.by.slice();
+      g.cfg = { ret: c.ret, uma: c.uma.slice(), round: c.round, tie: c.tie, tobi: c.tobi };
+    }
+    S.ses[S.players].games.push(g);
+    S.ord = null; S.by = []; S.ptsKey = '';
     document.querySelectorAll('#rows .pt').forEach(function (el) { el.value = ''; });
+  },
+  up: function (v) { if (S.pending) S.ord = raised(S.pending.r.order, S.pending.pts, Number(v)); },
+  gup: function (v) {
+    const p = v.split(':'), g = S.ses[S.players].games[Number(p[0])];
+    const r = settle(g.pts, g.cfg, { ord: raised(g.order, g.pts, Number(p[1])), by: g.by });
+    g.res = r.res; g.rank = r.rank; g.order = r.order;
   },
   del: function (v) {
     if (S.arm !== 'del' + v) { S.arm = 'del' + v; return; }
@@ -1058,6 +1130,7 @@ document.addEventListener('input', function (e) {
     if (el.value === '__new__') { S.editName = i; renderNames(); $('#nmw' + i + ' input').focus(); return; }
     setName(i, el.value);
     renderNames();
+  } else if (el.dataset.by) { S.by[Number(el.dataset.by)] = el.value === '' ? null : Number(el.value);
   } else if (el.id === 'newname') { return;
   } else if (el.dataset.c) {
     const c = S.cfg[n], k = el.dataset.c;
@@ -1067,6 +1140,18 @@ document.addEventListener('input', function (e) {
   } else if (!el.classList.contains('pt')) return;
   save();
   renderSettle();
+});
+
+// スマホの数字キーボードには「−」がないので、±ボタンで符号を切り替える
+document.addEventListener('mousedown', function (e) { if (e.target.closest('[data-pm]')) e.preventDefault(); }); // キーボードを閉じさせない
+document.addEventListener('click', function (e) {
+  const b = e.target.closest('[data-pm]');
+  if (!b) return;
+  const el = b.parentNode.querySelector('.pt'), v = el.value.trim();
+  el.value = /^[-▲－ー−]/.test(v) ? v.slice(1) : '-' + v;
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
 function commitName(el) {
