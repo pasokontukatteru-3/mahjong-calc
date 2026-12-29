@@ -191,6 +191,9 @@ table.stats th, table.stats td { padding-inline: 5px; }
 .qrurl { text-align: center; overflow-wrap: anywhere; user-select: all; }
 small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
 .hsum { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 6px 4px; margin-top: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.year { border: 0; background: none; }
+.year > summary { padding: 10px 2px; font-size: 18px; border-bottom: 1px solid var(--line); }
+.ylist { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
 .hp { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; line-height: 1.35; }
 .hn { font-size: 12px; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
 .hsum .pts { font-size: 16px; }
@@ -521,7 +524,7 @@ function mergeBlock(a, b) {
   const uniq = function (x) { return new Set(x).size === x.length; };
   if (matchMode(a) !== matchMode(b)) return MODE_NAME[matchMode(b)] + 'なので不可';
   if (!uniq(a.names) || !uniq(b.names)) return '同じ名前がある';
-  if (a.rate !== b.rate) return '累計にかける数が違う';
+  if (a.rate !== b.rate) return '換算点の倍率が違う';
   if (a.chipPt !== b.chipPt && hasChip(a) && hasChip(b)) return 'チップのptが違う';
   return '';
 }
@@ -710,7 +713,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true, histRate: true },
-  merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', histN: 10, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
+  merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', histN: {}, histEnter: true, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
 // かける数を入れずに保存した以前の対局にも、いまの設定の数を入れる（移行のとき一度だけ）
@@ -1025,7 +1028,7 @@ function buildSettle() {
   renderNames();
   $('#chips').innerHTML = '<div id="chiprows" class="stack" style="gap:8px"></div>' +
     '<label>チップ1枚あたりのpt<input id="c' + n + '_chipPt" data-c="chipPt" type="number" min="0" step="0.5" value="' + c.chipPt + '"></label>' +
-    '<p class="note">開始時からの増減を枚数で入れます。累計の pt と金額に加算されます。</p>';
+    '<p class="note">開始時からの増減を枚数で入れます。累計に加算されます。</p>';
   $('#cfg').innerHTML =
     '<div class="grid2"><label>持ち点<input id="c' + n + '_start" data-c="start" type="number" step="1000" value="' + c.start + '"></label>' +
       '<label>返し点<input id="c' + n + '_ret" data-c="ret" type="number" step="1000" value="' + c.ret + '"></label></div>' +
@@ -1040,11 +1043,11 @@ function buildSettle() {
       [['seat', '起家に近い人が上位'], ['split', '順位点を分ける']].map(function (o) {
         return '<option value="' + o[0] + '"' + (c.tie === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label></div>' +
-      '<div class="grid2"><label>累計にかける数（0で非表示）<input id="c' + n + '_rate" data-c="rate" type="number" min="0" step="10" value="' + c.rate + '"></label>' +
+      '<div class="grid2"><label>換算点の倍率（0で非表示）<input id="c' + n + '_rate" data-c="rate" type="number" min="0" step="10" value="' + c.rate + '"></label>' +
       '<label>飛び賞（1人につき）<select id="c' + n + '_tobi" data-c="tobi">' + [0, 5, 10, 15, 20, 30].map(function (v) {
         return '<option value="' + v + '"' + (Number(c.tobi) === v ? ' selected' : '') + '>' + (v ? v + 'pt' : 'なし') + '</option>';
       }).join('') + '</select></label></div>' +
-    '<p class="note">1pt＝1,000点。オカ（返し点と持ち点の差）はトップに入ります。持ち点が0点未満だと飛びです（0点ちょうどは飛びません）。' +
+    '<p class="note">1pt＝1,000点。オカ（返し点と持ち点の差）はトップに入ります。換算点は、累計に倍率をかけた別の表し方の点数です。持ち点が0点未満だと飛びです（0点ちょうどは飛びません）。' +
       (n === 4 ? '初期値は25,000点持ち30,000点返し・ウマ10-30で、同じ持ち点なら起家に近い人が上の順位です。' : '') +
       'ルールの変更は、これから記録する半荘にだけ反映されます。</p>' +
     '<div><button type="button" class="ghost" data-a="cfgReset" data-v="">' + '初期値に戻す' + '</button></div>';
@@ -1142,7 +1145,7 @@ function sessionTable(names, games, chips, rate, chipPt, deletable) {
         '<tr class="sub"><td>チップ</td>' + cells(chips, function (x) { return sgn(x, '枚'); }) +
         '<tr><td>合計</td>' + cells(grand, ptCell)
       : '<tr><td>計</td>' + cells(tot, ptCell)) +
-    (rate > 0 ? '<tr class="yen"><td>金額</td>' + cells(grand, function (t) { return sgn(Math.round(t * rate / 10), ''); }) : '') +
+    (rate > 0 ? '<tr class="yen"><td>換算点</td>' + cells(grand, function (t) { return sgn(Math.round(t * rate / 10), ''); }) : '') +
     '</tfoot></table></div>';
   return { html: html, grand: grand };
 }
@@ -1211,7 +1214,7 @@ function statsHTML(sel) {
   return '<details id="d-stats"><summary>通算成績（' + mode + '）</summary><div class="body">' + filterHTML(sel) +
     (!order.length ? '<p class="empty">このメンバーでの対局はまだありません。</p></div></details>' :
     '<p class="note">対象：' + total + '半荘</p><div class="scroll"><table class="stats"><thead><tr>' +
-    '<th>名前</th><th>合計' + (anyRate ? '<small class="raw">金額</small>' : '') + '</th><th>平均順位<small class="raw">' + (n === 4 ? '1-2-3-4位' : '1-2-3位') + '</small></th></tr></thead><tbody>' +
+    '<th>名前</th><th>合計' + (anyRate ? '<small class="raw">換算点</small>' : '') + '</th><th>平均順位<small class="raw">' + (n === 4 ? '1-2-3-4位' : '1-2-3位') + '</small></th></tr></thead><tbody>' +
     order.map(function (nm) {
       const s = map[nm];
       return '<tr><td>' + esc(nm) + '<small class="raw">' + s.games + '半荘</small></td><td>' + ptCell(s.pt) + (anyRate ? '<small class="raw">' + signed(s.yen, '') + '</small>' : '') +
@@ -1372,9 +1375,15 @@ function renderHistory() {
     const shown = S.archive.filter(function (a) { // 絞り込み中は一覧も同じ条件にする
       return !sel.length || (matchMode(a) === S.players && (a.games.length ? a.games.some(function (g) { return matchMembers(gameNames(a, g), sel); }) : matchMembers(a.names, sel)));
     }).reverse();
-    const at = shown.findIndex(function (a) { return a.id === S.openId; });
-    if (at >= S.histN) S.histN = at + 1;
-    html += shown.slice(0, S.histN).map(function (a) {
+    const years = [], byYear = {}; // 新しい年から順に分ける
+    shown.forEach(function (a) {
+      const y = new Date(a.date).getFullYear();
+      if (!byYear[y]) { byYear[y] = []; years.push(y); }
+      byYear[y].push(a);
+    });
+    years.sort(function (x, y) { return y - x; });
+    if (S.histEnter || !(('y' + years[0]) in open)) open['y' + years[0]] = true; // 最後に記録した年は、履歴を開くたびに開いておく
+    const card = function (a) {
       const chips = Array.isArray(a.chips) ? a.chips : new Array(a.names.length).fill(0);
       const t = sessionTable(a.names, a.games, chips, Number(a.rate) || 0, Number(a.chipPt) || 0, false);
       return '<details id="h' + a.id + '"><summary>' + dateStr(a.date) + '　' + MODE_NAME[matchMode(a)] + '・' + a.games.length + '半荘' +
@@ -1383,8 +1392,16 @@ function renderHistory() {
           return '<span class="hp"><span class="hn">' + esc(nm) + '</span>' + ptCell(t.grand[i]) + (Number(a.rate) > 0 ? '<span class="hy' + (y < 0 ? ' neg' : '') + '">' + signed(y, '') + '</span>' : '') + '</span>';
         }).join('') + '</span></summary>' +
         '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + editHTML(normMatch(a)) + '</div></details>';
-    }).join('') + (shown.length > S.histN ? '<button type="button" class="ghost wide" data-a="moreHist" data-v="">さらに表示（残り' + (shown.length - S.histN) + '件）</button>' : '');
+    };
+    html += years.map(function (y) {
+      const l = byYear[y], at = l.findIndex(function (a) { return a.id === S.openId; });
+      if (at >= 0) open['y' + y] = true;
+      const lim = S.histN[y] = Math.max(S.histN[y] || 10, at + 1);
+      return '<details class="year" id="y' + y + '"><summary>' + y + '年<span class="cur">' + l.length + '件</span></summary><div class="ylist">' + l.slice(0, lim).map(card).join('') +
+        (l.length > lim ? '<button type="button" class="ghost wide" data-a="moreHist" data-v="' + y + '">さらに表示（残り' + (l.length - lim) + '件）</button>' : '') + '</div></details>';
+    }).join('');
   }
+  S.histEnter = false;
   root.innerHTML = html;
   const newest = S.archive.length ? 'h' + S.archive[S.archive.length - 1].id : '';
   renderEdit();
@@ -1578,8 +1595,8 @@ function runUndo() {
 // ---- 操作 ----
 const A = {
   goRule: function () { S.tab = 'config'; $('#d-cfg').open = true; },
-  moreHist: function () { S.histN += 20; },
-  tab: function (v) { S.tab = v; },
+  moreHist: function (v) { S.histN[v] += 20; },
+  tab: function (v) { S.tab = v; if (v === 'history') S.histEnter = true; },
   subAll: function (from) {
     const x = openSubs().find(function (y) { return y.from === from; }), ses = S.ses[S.players];
     if (!x) return;
