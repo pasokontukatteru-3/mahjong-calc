@@ -61,7 +61,9 @@ h2 { font-size: 13px; font-weight: 700; color: var(--muted); margin: 0; letter-s
 .seg button { border: 0; background: none; min-height: 42px; padding: 6px 10px; font-weight: 500; border-left: 1px solid var(--line); }
 .seg button:first-child { border-left: 0; }
 .seg button[aria-pressed="true"] { background: var(--felt); color: var(--felt-ink); font-weight: 700; }
-.top .seg button { min-height: 34px; padding-inline: 14px; }
+.top .seg { grid-auto-columns: auto; }
+.top .seg button { min-height: 34px; padding-inline: 10px; white-space: nowrap; }
+.rest { grid-column: 3 / -1; }
 .tabs button { min-height: 44px; font-size: 16px; padding-inline: 2px; white-space: nowrap; }
 textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; min-height: 76px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 8px 10px; resize: vertical; }
 .tiles { display: flex; flex-wrap: wrap; gap: 3px; min-height: 40px; align-items: center; }
@@ -206,6 +208,7 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
   <section id="tab-settle" class="stack">
     <div class="stack">
       <h2>終了時の持ち点（起家から順に）</h2>
+      <div id="four" class="tobi" hidden></div>
       <div id="rows" class="stack" style="gap:8px"></div>
       <div id="submsg" class="tobi"></div>
       <div id="sum" class="sum"></div>
@@ -431,6 +434,10 @@ function cleanGames(a, n, cols) {
 // a.names は表に並べる人。半荘ごとの席順がそれと違うときは g.names に東家から順に持つ。
 // 並べる人が卓の人数より多いときだけ a.n に卓の人数（3 か 4）を持つ
 function matchN(a) { return a.n || a.names.length; }
+// 遊び方の番号。4: 四麻, 3: 三麻, 43: 4人3打ち（1局ごとに抜け、半荘の終わりに4人で精算）
+const MODES = [4, 3, 43], MODE_NAME = { 4: '四麻', 3: '三麻', 43: '4人3打ち' };
+function seatsOf(mode) { return mode === 43 ? 4 : mode; }
+function matchMode(a) { return a.s3 ? 43 : matchN(a); }
 function gameNames(a, g) { return g.names || a.names; }
 function byName(cols, names, chips) { return cols.map(function (nm) { const i = names.indexOf(nm); return i < 0 ? 0 : chips[i]; }); }
 // 一度も打っていない人を表から外し、全半荘が同じメンバーなら余分な情報を省く
@@ -463,7 +470,7 @@ function syncCols(ses) {
   const old = Array.isArray(ses.cols) && ses.cols.length === ses.chips.length ? ses.cols : ses.names.slice();
   ses.games.forEach(function (g) { if (!g.names) g.names = ses.names.slice(); });
   const cols = old.filter(function (nm, i) { return ses.chips[i] || ses.games.some(function (g) { return g.names.indexOf(nm) >= 0; }); });
-  ses.games.map(function (g) { return g.names; }).concat([ses.names]).forEach(function (l) { l.forEach(function (nm) { if (cols.indexOf(nm) < 0) cols.push(nm); }); });
+  ses.games.map(function (g) { return g.names; }).concat([ses.names, ses.out ? [ses.out] : []]).forEach(function (l) { l.forEach(function (nm) { if (cols.indexOf(nm) < 0) cols.push(nm); }); });
   ses.chips = byName(cols, old, ses.chips);
   ses.cols = cols;
 }
@@ -476,6 +483,7 @@ function fromParts(a, id, games, parts) {
   const chips = a.names.map(function (_, i) { return parts.reduce(function (s, p) { return s + p.chips[i]; }, 0); });
   const o = { id: id, date: (games[0] && games[0].t) || parts[0].date, names: a.names.slice(), games: games, chips: chips, rate: a.rate, chipPt: a.chipPt };
   if (a.n) o.n = a.n;
+  if (a.s3) o.s3 = true;
   if (parts.length > 1) o.parts = parts;
   return tidy(o);
 }
@@ -483,7 +491,7 @@ function hasChip(a) { return a.chips.some(function (x) { return x !== 0; }); }
 // まとめられない理由。まとめられるなら ''
 function mergeBlock(a, b) {
   const uniq = function (x) { return new Set(x).size === x.length; };
-  if (matchN(a) !== matchN(b)) return '四麻と三麻';
+  if (matchMode(a) !== matchMode(b)) return MODE_NAME[matchMode(b)] + 'なので不可';
   if (!uniq(a.names) || !uniq(b.names)) return '同じ名前がある';
   if (a.rate !== b.rate) return '1ptの金額が違う';
   if (a.chipPt !== b.chipPt && hasChip(a) && hasChip(b)) return 'チップのptが違う';
@@ -496,7 +504,7 @@ function mergeMatches(list, id) {
     a.games.forEach(function (g) { games.push(Object.assign({}, g, { names: gameNames(a, g).slice() })); });
     partsOf(a).forEach(function (p) { parts.push(Object.assign({}, p, { chips: byName(cols, a.names, p.chips) })); });
   });
-  return fromParts({ names: cols, n: matchN(l[0]), rate: l[0].rate, chipPt: (l.find(hasChip) || l[0]).chipPt }, id, games, parts);
+  return fromParts({ names: cols, n: matchN(l[0]), s3: l[0].s3, rate: l[0].rate, chipPt: (l.find(hasChip) || l[0]).chipPt }, id, games, parts);
 }
 // k 半荘目のあとで 2 つに分ける
 function splitMatch(a, k, id1, id2) {
@@ -597,6 +605,7 @@ function cleanMatch(a) {
     rate: Number(a.rate) || 0, chipPt: Number(a.chipPt) || 0
   };
   if (n !== names.length) o.n = n;
+  if (a.s3 === true && n === 4) o.s3 = true;
   const parts = cleanParts(a.parts, o);
   if (parts) o.parts = parts;
   return o;
@@ -640,7 +649,7 @@ function cleanYlog(y) { // 端末の保存内容とバックアップの両方�
   const int = function (v, hi) { return Number.isInteger(v) && v >= 0 && v <= hi ? v : 0; };
   const str = function (v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; };
   return {
-    id: y.id, t: y.t, n: y.n === 3 ? 3 : 4, name: y.name.slice(0, 10), how: y.how === 't' || /^r:./.test(y.how) ? str(y.how, 12) : '', types: types,
+    id: y.id, t: y.t, n: MODES.indexOf(y.n) >= 0 ? y.n : 4, name: y.name.slice(0, 10), how: y.how === 't' || /^r:./.test(y.how) ? str(y.how, 12) : '', types: types,
     wind: /^[東南西北]$/.test(y.wind) ? y.wind : '', kyoku: int(y.kyoku, 4), honba: int(y.honba, 20), seat: y.seat === '親' || y.seat === '子' ? y.seat : '',
     turn: int(y.turn, 30), tiles: Array.isArray(y.tiles) ? y.tiles.filter(function (x) { return TILES.indexOf(x) >= 0; }).slice(0, 18) : [], note: str(y.note, 300)
   };
@@ -648,6 +657,7 @@ function cleanYlog(y) { // 端末の保存内容とバックアップの両方�
 // 初期値は Mリーグ公式ルール基準（三麻の精算だけは一般的な値）
 function mRules() { return { kiriage: true, kazoe: false, wYakuman: false, renpu4: false }; }
 function defCfg(n) {
+  if (n === 43) return { start: 35000, ret: 40000, uma: [0, 0, 0, 0], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 };
   return n === 4
     ? { start: 25000, ret: 30000, uma: [30, 10, -10, -30], round: 'none', tie: 'split', rate: 0, chipPt: 2, tobi: 0 }
     : { start: 35000, ret: 40000, uma: [20, 0, -20], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 };
@@ -661,10 +671,10 @@ const S = {
   fuAuto: false, melds: { mk_s: 0, mk_y: 0, ak_s: 0, ak_y: 0, mg_s: 0, mg_y: 0, ag_s: 0, ag_y: 0 }, pair: 0, wait: false,
   yaku: {}, ym: {}, yakuhai: 0, dora: 0,
   rules: Object.assign(mRules(), { tsumoZon: true }),
-  cfg: { 4: defCfg(4), 3: defCfg(3) },
-  ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] } },
+  cfg: { 4: defCfg(4), 3: defCfg(3), 43: defCfg(43) },
+  ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
   roster: [], editName: null, archive: [],
-  opts: { unit1000: true, scoreTab: false },
+  opts: { unit1000: true, scoreTab: false, fourHalf: false },
   merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
@@ -676,16 +686,17 @@ const S = {
       if (old) j = { players: old.players, ses: old.ses };
     }
     if (!j) return;
-    if (j.players === 3 || j.players === 4) S.players = j.players;
+    if (MODES.indexOf(j.players) >= 0) S.players = j.players;
     Object.assign(S.rules, j.rules || {});
     Object.assign(S.opts, j.opts || {});
-    [3, 4].forEach(function (n) {
+    MODES.forEach(function (n) {
       if (j.cfg && j.cfg[n]) Object.assign(S.cfg[n], j.cfg[n]);
-      if (!Array.isArray(S.cfg[n].uma) || S.cfg[n].uma.length !== n) S.cfg[n].uma = defCfg(n).uma;
+      if (!Array.isArray(S.cfg[n].uma) || S.cfg[n].uma.length !== seatsOf(n)) S.cfg[n].uma = defCfg(n).uma;
       const s = j.ses && j.ses[n];
-      if (s && Array.isArray(s.names) && s.names.length === n && Array.isArray(s.games)) S.ses[n] = s;
-      const q = S.ses[n], len = Array.isArray(q.cols) ? q.cols.length : n;
-      if (!Array.isArray(q.chips) || q.chips.length !== len) { delete q.cols; q.chips = new Array(n).fill(0); }
+      if (s && Array.isArray(s.names) && s.names.length === seatsOf(n) && Array.isArray(s.games)) S.ses[n] = s;
+      const q = S.ses[n], len = Array.isArray(q.cols) ? q.cols.length : seatsOf(n);
+      if (n !== 3 || typeof q.out !== 'string' || q.names.indexOf(q.out) >= 0) delete q.out;
+      if (!Array.isArray(q.chips) || q.chips.length !== len) { delete q.cols; q.chips = new Array(seatsOf(n)).fill(0); }
       syncCols(q);
     });
     if (Array.isArray(j.archive)) S.archive = j.archive.filter(function (a) { return a && Array.isArray(a.games) && Array.isArray(a.names); });
@@ -698,7 +709,7 @@ const S = {
   if (location.hash === '#settle') S.tab = 'settle';
   if (location.hash === '#score') S.tab = 'score';
 })();
-[3, 4].forEach(function (n) { syncCols(S.ses[n]); });
+MODES.forEach(function (n) { syncCols(S.ses[n]); });
 function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({ players: S.players, rules: S.rules, cfg: S.cfg, ses: S.ses, roster: S.roster, archive: S.archive, ylog: S.ylog, opts: S.opts }));
@@ -742,7 +753,7 @@ function importBackup(text) {
 
   const before = { ylog: S.ylog, archive: S.archive, roster: S.roster, ses: S.ses, cfg: S.cfg, rules: S.rules, opts: S.opts, players: S.players };
   const busy = function (s) { return s.games.length > 0 || s.chips.some(function (x) { return x !== 0; }); };
-  const fresh = !S.archive.length && !busy(S.ses[3]) && !busy(S.ses[4]); // 記録のない端末なら設定も戻す
+  const fresh = !S.archive.length && !busy(S.ses[3]) && !busy(S.ses[4]) && !busy(S.ses[43]); // 記録のない端末なら設定も戻す
   const ids = {};
   S.archive.forEach(function (a) { ids[a.id] = true; });
   const games = {}, partIds = {}, add = [];
@@ -768,13 +779,15 @@ function importBackup(text) {
 
   let resumed = 0, skipped = 0;
   S.ses = Object.assign({}, S.ses);
-  [3, 4].forEach(function (n) {
-    const s = d.ses && d.ses[n], names = s && cleanNames(s.names), cols = names && (s.cols ? cleanNames(s.cols) : names), games = cols && names.length === n && cleanGames(s.games, n, cols);
+  MODES.forEach(function (n) {
+    const s = d.ses && d.ses[n], names = s && cleanNames(s.names), cols = names && (s.cols ? cleanNames(s.cols) : names), games = cols && names.length === seatsOf(n) && cleanGames(s.games, seatsOf(n), cols);
     if (!games || !isNums(s.chips, cols.length) || !busy(s)) return;
     if (JSON.stringify(games.map(function (g) { return g.res; })) === JSON.stringify(S.ses[n].games.map(function (g) { return g.res; }))) return;
     if (busy(S.ses[n])) { skipped++; return; } // 進行中の対局は上書きしない
-    if (cols.length === n) games.forEach(function (g) { if (!g.names) g.names = cols.slice(); });
-    S.ses[n] = { names: names, cols: cols.slice(), games: games, chips: s.chips.slice() }; syncCols(S.ses[n]); resumed++;
+    if (cols.length === seatsOf(n)) games.forEach(function (g) { if (!g.names) g.names = cols.slice(); });
+    S.ses[n] = { names: names, cols: cols.slice(), games: games, chips: s.chips.slice() };
+    if (n === 3 && typeof s.out === 'string' && s.out && names.indexOf(s.out) < 0) S.ses[n].out = s.out.slice(0, 10);
+    syncCols(S.ses[n]); resumed++;
   });
   if (fresh) {
     const bools = function (cur, src) {
@@ -783,14 +796,14 @@ function importBackup(text) {
       return o;
     };
     S.rules = bools(S.rules, d.rules); S.opts = bools(S.opts, d.opts);
-    if (d.players === 3 || d.players === 4) S.players = d.players;
+    if (MODES.indexOf(d.players) >= 0) S.players = d.players;
     S.cfg = Object.assign({}, S.cfg);
-    [3, 4].forEach(function (n) {
+    MODES.forEach(function (n) {
       const c = d.cfg && d.cfg[n], o = Object.assign({}, S.cfg[n]);
       if (!c) return;
       ['start', 'ret', 'rate', 'chipPt'].forEach(function (k) { if (Number.isFinite(c[k])) o[k] = c[k]; });
       if ([0, 5, 10, 15, 20, 30].indexOf(c.tobi) >= 0) o.tobi = c.tobi;
-      if (isNums(c.uma, n)) o.uma = c.uma.slice();
+      if (isNums(c.uma, seatsOf(n))) o.uma = c.uma.slice();
       if (['none', 'half', '5-6', '4-5', 'up', 'down'].indexOf(c.round) >= 0) o.round = c.round;
       if (c.tie === 'split' || c.tie === 'seat') o.tie = c.tie;
       S.cfg[n] = o;
@@ -867,7 +880,7 @@ function renderScore() {
     num = '—'; sub = '役を選ぶか、翻数を入れてください';
   } else {
     const r = calcPayment({
-      han: han, fu: fu, yakuman: ymN, dealer: S.dealer, tsumo: S.tsumo, honba: S.honba, players: S.players,
+      han: han, fu: fu, yakuman: ymN, dealer: S.dealer, tsumo: S.tsumo, honba: S.honba, players: S.players === 4 ? 4 : 3,
       tsumoZon: S.rules.tsumoZon, kiriage: S.rules.kiriage, kazoe: S.rules.kazoe, unit1000: S.opts.unit1000
     });
     limit = r.label;
@@ -917,7 +930,7 @@ function renderScore() {
       '<p class="note">' + (S.menzen ? '門前の翻数です。' : '鳴いた手の翻数です。食い下がりの役は1翻下がり、門前限定の役は選べません。') + '</p>' +
       '<div class="chips">' + yakuChips + '</div>' +
       '<div class="grid2"><div class="lbl">役牌' + stepper('yakuhai', S.yakuhai + '翻', S.yakuhai > 0, S.yakuhai < 4) + '</div>' +
-        '<div class="lbl">ドラ（表・裏・赤' + (S.players === 3 ? '・北' : '') + '）' + stepper('dora', S.dora + '枚', S.dora > 0, S.dora < 30) + '</div></div>' +
+        '<div class="lbl">ドラ（表・裏・赤' + (S.players !== 4 ? '・北' : '') + '）' + stepper('dora', S.dora + '枚', S.dora > 0, S.dora < 30) + '</div></div>' +
       '<div class="lbl">役満<div class="chips">' + ymChips + '</div></div>' +
       '<p class="note">門前でツモを選ぶと門前清自摸和の1翻を自動で足します。役満は複数選ぶと複合します。</p>' +
       '<div><button type="button" class="ghost" data-a="clearYaku" data-v=""' + (ya || ym ? '' : ' disabled') + '>役の選択をすべて外す</button></div>' +
@@ -950,7 +963,7 @@ function renderScore() {
       '<button type="button" class="chip" data-a="rule" data-v="kazoe" aria-pressed="' + S.rules.kazoe + '">数え役満<small>13翻以上</small></button>' +
       '<button type="button" class="chip" data-a="rule" data-v="wYakuman" aria-pressed="' + S.rules.wYakuman + '">ダブル役満<small>四暗刻単騎など</small></button>' +
       '<button type="button" class="chip" data-a="rule" data-v="renpu4" aria-pressed="' + S.rules.renpu4 + '">連風牌の雀頭は4符<small>外すと2符</small></button>' +
-      (S.players === 3 ? '<button type="button" class="chip" data-a="rule" data-v="tsumoZon" aria-pressed="' + S.rules.tsumoZon + '">ツモ損あり<small>外すと1人分を折半</small></button>' : '') +
+      (S.players !== 4 ? '<button type="button" class="chip" data-a="rule" data-v="tsumoZon" aria-pressed="' + S.rules.tsumoZon + '">ツモ損あり<small>外すと1人分を折半</small></button>' : '') +
     '</div><p class="note">Mリーグ基準は、切り上げ満貫あり・数え役満なし・単独のダブル役満なし（役満どうしの複合はあり）・連風牌の雀頭2符です。本場は1本につきロン300点、ツモは各100点で計算します。</p>' +
     '<div><button type="button" class="ghost" data-a="mleague" data-v="">Mリーグ基準に戻す</button></div></div></details>';
 
@@ -966,7 +979,7 @@ function buildSettle() {
       '<div class="ptw"><button type="button" class="pm" data-pm="' + i + '" aria-label="' + SEATS[i] + '家の持ち点のプラス・マイナスを切り替え">±</button>' +
       '<input class="pt" id="pt' + n + '_' + i + '" data-i="' + i + '" inputmode="numeric" autocomplete="off" aria-label="' + SEATS[i] + '家の持ち点"></div>' +
       '<span class="unit">' + (S.opts.unit1000 ? ',000点' : '点') + '</span></div>';
-  }).join('');
+  }).join('') + (ses.out ? '<div class="prow"><span class="seat">抜</span><span class="nmw" id="nmw' + ses.names.length + '"></span><span class="note rest">この半荘はお休み</span></div>' : '');
   renderNames();
   $('#chips').innerHTML = '<div id="chiprows" class="stack" style="gap:8px"></div>' +
     '<label>チップ1枚あたりのpt<input id="c' + n + '_chipPt" data-c="chipPt" type="number" min="0" step="0.5" value="' + c.chipPt + '"></label>' +
@@ -997,16 +1010,16 @@ function buildSettle() {
 
 // 名前欄。登録済みの名前から選ぶか、その場で追加する
 function renderNames() {
-  const n = S.players, names = S.ses[n].names;
+  const n = S.players, names = allNames(S.ses[n]), seat = function (i) { return i < S.ses[n].names.length ? SEATS[i] + '家' : '抜け番'; };
   names.forEach(function (nm, i) {
     const w = $('#nmw' + i);
     if (!w) return;
     if (S.editName === i) {
-      w.innerHTML = '<input class="nm" id="nm' + n + '_' + i + '" data-i="' + i + '" maxlength="10" placeholder="名前を入力" autocomplete="off" aria-label="' + SEATS[i] + '家の新しい名前">';
+      w.innerHTML = '<input class="nm" id="nm' + n + '_' + i + '" data-i="' + i + '" maxlength="10" placeholder="名前を入力" autocomplete="off" aria-label="' + seat(i) + 'の新しい名前">';
       return;
     }
-    const opts = [nm].concat(S.roster.filter(function (r) { return r !== nm; }));
-    w.innerHTML = '<select class="nm" id="nm' + n + '_' + i + '" data-i="' + i + '" aria-label="' + SEATS[i] + '家の名前">' +
+    const opts = [nm].concat(names, S.roster).filter(function (r, k, l) { return l.indexOf(r) === k; });
+    w.innerHTML = '<select class="nm" id="nm' + n + '_' + i + '" data-i="' + i + '" aria-label="' + seat(i) + 'の名前">' +
       opts.map(function (o) { return '<option value="' + esc(o) + '"' + (o === nm ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') +
       '<option value="__new__">＋ 名前を追加…</option></select>';
   });
@@ -1020,8 +1033,17 @@ function addRoster(v) {
   if (v && v !== '__new__' && S.roster.indexOf(v) < 0) S.roster.push(v);
   return v;
 }
+function allNames(ses) { return ses.out ? ses.names.concat(ses.out) : ses.names.slice(); } // 抜け番は最後
+function setOut(on) { // 三麻を4人で回すとき（半荘ごとに抜ける）の抜け番
+  const ses = S.ses[3];
+  if (!on) { if (ses.out) ses.lastOut = ses.out; delete ses.out; }
+  else if (!ses.out) {
+    ses.out = [ses.lastOut].concat(S.roster, ['D', 'E', 'F', 'G']).find(function (x) { return x && ses.names.indexOf(x) < 0; });
+  }
+  syncCols(ses);
+}
 function setName(i, v) { // 他の席が同じ名前なら入れ替える。保存済みの半荘は変わらない
-  const ses = S.ses[S.players], names = ses.names, j = names.indexOf(v), from = names[i];
+  const ses = S.ses[S.players], names = allNames(ses), n = ses.names.length, j = names.indexOf(v), from = names[i];
   if (from === v) return;
   if (j >= 0) names[j] = from;
   else { // 人が替わったのか、名前を直しただけかは分からないので、あとから選べるようにする
@@ -1030,12 +1052,14 @@ function setName(i, v) { // 他の席が同じ名前なら入れ替える。保�
     S.subs = S.subs.filter(function (x) { return x.from !== x.to; });
   }
   names[i] = v;
+  ses.names = names.slice(0, n);
+  if (ses.out) ses.out = names[n];
   syncCols(ses);
 }
 // 保存済みの半荘も新しい名前にできる変更だけを出す（すでに両方とも打っていたら別人）
 function openSubs() {
-  const ses = S.ses[S.players], played = function (nm) { return ses.games.some(function (g) { return g.names.indexOf(nm) >= 0; }); };
-  return S.subs.filter(function (x) { return played(x.from) && !played(x.to) && ses.names.indexOf(x.from) < 0 && ses.names.indexOf(x.to) >= 0; });
+  const ses = S.ses[S.players], now = allNames(ses), played = function (nm) { return ses.games.some(function (g) { return g.names.indexOf(nm) >= 0; }); };
+  return S.subs.filter(function (x) { return played(x.from) && !played(x.to) && now.indexOf(x.from) < 0 && now.indexOf(x.to) >= 0; });
 }
 function signed(x, unit) { return (x > 0 ? '+' : x < 0 ? '▲' : '') + fmt(Math.abs(x)) + unit; }
 
@@ -1084,7 +1108,7 @@ function sessionTable(names, games, chips, rate, chipPt, deletable) {
 function statsPeople() { // いまの人数の対局に出てくる名前（半荘の多い順）
   const cnt = {};
   S.archive.forEach(function (a) {
-    if (matchN(a) !== S.players) return;
+    if (matchMode(a) !== S.players) return;
     a.names.forEach(function (nm) { cnt[nm] = cnt[nm] || 0; });
     a.games.forEach(function (g) { gameNames(a, g).forEach(function (nm) { cnt[nm] = (cnt[nm] || 0) + 1; }); });
   });
@@ -1095,7 +1119,7 @@ function activeFilter() { // もう一方の人数にしかいない名前は無
   return S.filter.filter(function (nm) { return people.indexOf(nm) >= 0; });
 }
 function filterHTML(sel) {
-  const n = S.players;
+  const n = seatsOf(S.players);
   const msg = !sel.length ? '名前を選ぶと、そのメンバーの戦績に絞れます。'
     : sel.length >= n ? '選んだ' + sel.length + '人の中だけで打った対局の戦績です。'
     : (sel.length === 1 ? esc(sel[0]) + 'さんが入った対局' : '選んだ' + sel.length + '人が全員入った対局') + 'の戦績です。' + n + '人以上選ぶと、そのメンバーの中だけの戦績になります。';
@@ -1106,10 +1130,10 @@ function filterHTML(sel) {
     }).join('') + '</div></div><p class="note">' + msg + '</p>';
 }
 function statsHTML(sel) {
-  const n = S.players, map = {}, order = [];
+  const n = seatsOf(S.players), map = {}, order = [];
   let anyRate = false, total = 0, chipSkip = false;
   S.archive.forEach(function (a) {
-    if (matchN(a) !== n) return;
+    if (matchMode(a) !== S.players) return;
     const games = a.games.filter(function (g) { return matchMembers(gameNames(a, g), sel); }), per = {};
     const all = a.games.length ? games.length === a.games.length : matchMembers(a.names, sel); // チップは対局全体の精算なので、全半荘が対象のときだけ足す
     if (!games.length && !all) return;
@@ -1140,7 +1164,7 @@ function statsHTML(sel) {
   if (!statsPeople().length) return '';
   const skipNote = chipSkip ? '途中でメンバーが替わった対局のチップは、絞り込み中は合計に入れていません。' : '';
   order.sort(function (x, y) { return map[y].pt - map[x].pt; });
-  const mode = n === 4 ? '四麻' : '三麻';
+  const mode = MODE_NAME[S.players];
   return '<details id="d-stats"><summary>通算成績（' + mode + '）</summary><div class="body">' + filterHTML(sel) +
     (!order.length ? '<p class="empty">このメンバーでの対局はまだありません。</p></div></details>' :
     '<p class="note">対象：' + total + '半荘</p><div class="scroll"><table class="stats"><thead><tr>' +
@@ -1150,7 +1174,7 @@ function statsHTML(sel) {
       return '<tr><td>' + esc(nm) + '</td><td>' + s.games + '</td><td>' + ptCell(s.pt) + '</td><td>' + (s.ranked ? (s.rankSum / s.ranked).toFixed(2) : '—') + '</td><td>' + s.ranks.join('-') + '</td>' +
         (anyRate ? '<td><span class="pts' + (s.yen < 0 ? ' neg' : '') + '">' + signed(s.yen, '') + '</span></td>' : '') + '</tr>';
     }).join('') + '</tbody></table></div>' +
-    '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同点は同じ順位として数えます。' + (n === 4 ? '三麻' : '四麻') + 'の成績は右上で切り替えると見られます。' + skipNote + '</p></div></details>');
+    '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同点は同じ順位として数えます。' + (S.players === 3 ? '半荘ごとに抜ける4人3打ちも、ここに入ります。' : '') + 'ほかの遊び方の成績は右上で切り替えると見られます。' + skipNote + '</p></div></details>');
 }
 
 function newId() {
@@ -1205,7 +1229,7 @@ function editHTML(a) {
     }
   } else {
     const armed = S.arm === 'edel', people = [];
-    e.seats.concat(a.names, S.ses[matchN(a)].names, S.roster).forEach(function (x) { if (people.indexOf(x) < 0) people.push(x); });
+    e.seats.concat(a.names, allNames(S.ses[matchMode(a)]), S.roster).forEach(function (x) { if (people.indexOf(x) < 0) people.push(x); });
     h += '<div class="lbl">' + (e.gi + 1) + '半荘目のメンバーと持ち点' + e.seats.map(function (nm, i) {
       return '<div class="edrow"><select data-es="' + i + '" aria-label="' + SEATS[i] + '家の名前">' + people.map(function (x) { return '<option value="' + esc(x) + '"' + (x === nm ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' + ptBox('data-ep', i, esc(nm) + 'の持ち点', e.vals[i]) + '<span class="unit">' + (e.u1000 ? ',000点' : '点') + '</span></div>';
     }).join('') + '</div>' +
@@ -1220,7 +1244,7 @@ function editHTML(a) {
 function editMatch() {
   if (S.edit && S.edit.id === 'cur') {
     const s = S.ses[S.players];
-    return { id: 'cur', date: 0, n: S.players, names: s.cols.slice(), games: s.games, chips: s.chips.slice(), rate: 0, chipPt: 0 };
+    return { id: 'cur', date: 0, n: seatsOf(S.players), s3: S.players === 43, names: s.cols.slice(), games: s.games, chips: s.chips.slice(), rate: 0, chipPt: 0 };
   }
   return S.edit ? normMatch(S.archive.find(function (a) { return String(a.id) === S.edit.id; })) : null;
 }
@@ -1300,14 +1324,14 @@ function renderHistory() {
     html += '<p class="empty">保存した対局はまだありません。「精算」で半荘ごとに保存し、最後に「麻雀を終了して履歴に移す」を押すと、日付ごとにここへ残ります。</p>';
   } else {
     const sel = activeFilter();
-    html += statsHTML(sel) || '<p class="note">' + (S.players === 4 ? '四麻' : '三麻') + 'の対局はまだ保存されていません。</p>';
+    html += statsHTML(sel) || '<p class="note">' + MODE_NAME[S.players] + 'の対局はまだ保存されていません。</p>';
     html += (S.histMsg ? '<p class="note" role="status">' + S.histMsg + '</p>' : '') + mergeHTML();
     html += S.archive.filter(function (a) { // 絞り込み中は一覧も同じ条件にする
-      return !sel.length || (matchN(a) === S.players && (a.games.length ? a.games.some(function (g) { return matchMembers(gameNames(a, g), sel); }) : matchMembers(a.names, sel)));
+      return !sel.length || (matchMode(a) === S.players && (a.games.length ? a.games.some(function (g) { return matchMembers(gameNames(a, g), sel); }) : matchMembers(a.names, sel)));
     }).reverse().map(function (a) {
       const chips = Array.isArray(a.chips) ? a.chips : new Array(a.names.length).fill(0);
       const t = sessionTable(a.names, a.games, chips, Number(a.rate) || 0, Number(a.chipPt) || 0, false);
-      return '<details id="h' + a.id + '"><summary>' + dateStr(a.date) + '　' + (matchN(a) === 4 ? '四麻' : '三麻') + '・' + a.games.length + '半荘' +
+      return '<details id="h' + a.id + '"><summary>' + dateStr(a.date) + '　' + MODE_NAME[matchMode(a)] + '・' + a.games.length + '半荘' +
         '<span class="hsum">' + a.names.map(function (nm, i) { return esc(nm) + ' ' + ptCell(t.grand[i]); }).join('') + '</span></summary>' +
         '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + editHTML(normMatch(a)) + '</div></details>';
     }).join('');
@@ -1340,7 +1364,7 @@ function localDT(t) {
 }
 function yakumanForm() {
   const f = S.yf, names = [];
-  S.ses[f.n].names.concat(S.roster, f.name || [], f.how.slice(2) || []).forEach(function (x) { if (names.indexOf(x) < 0) names.push(x); });
+  allNames(S.ses[f.n]).concat(S.roster, f.name || [], f.how.slice(2) || []).forEach(function (x) { if (names.indexOf(x) < 0) names.push(x); });
   const opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; };
   const pick = function (key, list, cur) {
     return '<div class="chips">' + list.map(function (o) {
@@ -1356,7 +1380,7 @@ function yakumanForm() {
     '<div class="grid2"><label>和了った人<select data-yf="name">' + opt('', '未入力', f.name) + names.map(function (x) { return opt(x, x, f.name); }).join('') + '</select></label>' +
       '<label>和了り方<select data-yf="how">' + opt('', '未入力', f.how) + opt('t', 'ツモ', f.how) + names.map(function (x) { return opt('r:' + x, x + 'からロン', f.how); }).join('') + '</select></label></div>' +
     '<label>日時<input type="datetime-local" data-yf="dt" value="' + esc(f.dt) + '"></label>' +
-    '<div class="lbl">人数' + pick('n', [['4', '四麻'], ['3', '三麻']], f.n) + '</div>' +
+    '<div class="lbl">人数' + pick('n', MODES.map(function (m) { return [String(m), MODE_NAME[m]]; }), f.n) + '</div>' +
     '<div class="lbl">局面' + pick('wind', [['東', '東場'], ['南', '南場'], ['西', '西場'], ['北', '北場']], f.wind) +
       pick('kyoku', [1, 2, 3, 4].map(function (x) { return [String(x), x + '局']; }), f.kyoku) + pick('seat', [['親', '親'], ['子', '子']], f.seat) + '</div>' +
     '<div class="grid2"><div class="lbl">本場' + stepper('yHonba', f.honba + '本場', f.honba > 0, f.honba < 20) + '</div>' +
@@ -1379,7 +1403,7 @@ function renderYakuman() {
   else h += '<h2>これまでの役満（' + list.length + '回）</h2><p class="note">' + Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; }).map(function (x) { return esc(x) + ' ' + cnt[x] + '回'; }).join('　') + '</p>';
   h += list.map(function (y) {
     const place = (y.wind ? y.wind + (y.kyoku ? '' : '場') : '') + (y.kyoku ? y.kyoku + '局' : '');
-    const info = [y.n === 4 ? '四麻' : '三麻', place, y.honba ? y.honba + '本場' : '', y.seat, y.turn ? y.turn + '巡目' : ''].filter(Boolean).join('・');
+    const info = [MODE_NAME[y.n], place, y.honba ? y.honba + '本場' : '', y.seat, y.turn ? y.turn + '巡目' : ''].filter(Boolean).join('・');
     return '<article class="ycard"><h3>' + (y.types.map(function (x) { return YNAME[x]; }).join('・') || '役満（種類は未入力）') + '</h3>' +
       '<p>' + (y.name ? '<b>' + esc(y.name) + '</b>' : '<span class="unit">和了った人は未入力</span>') + (y.how ? '　' + (y.how === 't' ? 'ツモ' : esc(y.how.slice(2)) + 'からロン') : '') + '</p>' +
       '<p class="note">' + dateStr(y.t) + ' ' + hm(y.t) + '<br>' + info + '</p>' + (y.tiles.length ? handHTML(y.tiles) : '') +
@@ -1397,7 +1421,7 @@ function parsePt(v) {
 }
 
 function renderSettle() {
-  const n = S.players, ses = S.ses[n], c = S.cfg[n], total = c.start * n;
+  const n = S.players, ses = S.ses[n], c = S.cfg[n], total = c.start * seatsOf(n);
   const inputs = Array.from(document.querySelectorAll('#rows .pt'));
   const u1000 = S.opts.unit1000, unit = u1000 ? 1000 : 100;
   const vals = inputs.map(function (el) { // 千点単位モードでも 42000 のように打たれたらそのまま点数として扱う
@@ -1488,7 +1512,14 @@ const A = {
     S.subs = S.subs.filter(function (y) { return y !== x; }); S.edit = null;
     S.histMsg = '保存済みの半荘も' + esc(x.to) + 'にしました。';
   },
-  players: function (v) { S.subs = []; S.edit = null; S.players = Number(v); buildSettle(); },
+  players: function (v) {
+    if (v === '43') { A.four(S.opts.fourHalf ? 'half' : 'hand'); return; }
+    S.subs = []; S.edit = null; S.players = Number(v); setOut(false); buildSettle();
+  },
+  four: function (v) { // 半荘ごとに抜けるほうは、打った3人の三麻として記録する
+    S.opts.fourHalf = v === 'half';
+    S.subs = []; S.edit = null; S.players = S.opts.fourHalf ? 3 : 43; setOut(S.opts.fourHalf); buildSettle();
+  },
   dealer: function (v) { S.dealer = v === '1'; },
   tsumo: function (v) { S.tsumo = v === '1'; },
   menzen: function (v) {
@@ -1543,7 +1574,7 @@ const A = {
   curEdit: function (v) { A.edit('cur'); A.edGame(v); S.openEdit = true; },
   reset: function () {
     if (S.arm !== 'reset') { S.arm = 'reset'; return; }
-    S.ses[S.players].games = []; S.ses[S.players].chips = new Array(S.players).fill(0); delete S.ses[S.players].cols; syncCols(S.ses[S.players]); S.subs = []; S.arm = null; S.edit = null;
+    S.ses[S.players].games = []; S.ses[S.players].chips = new Array(seatsOf(S.players)).fill(0); delete S.ses[S.players].cols; syncCols(S.ses[S.players]); S.subs = []; S.arm = null; S.edit = null;
   },
   archive: function () {
     const n = S.players, ses = S.ses[n], c = S.cfg[n];
@@ -1552,10 +1583,10 @@ const A = {
     S.arm = null; S.edit = null;
     S.histMsg = (ses.games.length ? ses.games.length + '半荘を' : '') + '履歴に移しました。';
     S.archive.push(tidy({
-      id: newId(), date: (ses.games[0] && ses.games[0].t) || Date.now(), names: ses.cols.slice(), n: n,
+      id: newId(), date: (ses.games[0] && ses.games[0].t) || Date.now(), names: ses.cols.slice(), n: seatsOf(n), s3: n === 43 || undefined,
       games: ses.games, chips: ses.chips.slice(), rate: Number(c.rate) || 0, chipPt: Number(c.chipPt) || 0
     }));
-    ses.games = []; ses.chips = new Array(n).fill(0); delete ses.cols; syncCols(ses); S.subs = []; S.tab = 'history';
+    ses.games = []; ses.chips = new Array(seatsOf(n)).fill(0); delete ses.cols; syncCols(ses); S.subs = []; S.tab = 'history';
   },
   hdel: function (v) {
     if (S.arm !== 'hdel' + v) { S.arm = 'hdel' + v; return; }
@@ -1572,7 +1603,7 @@ const A = {
     const e = S.edit, a = editMatch();
     e.msg = ''; S.cut = null;
     if (v === '') { closeGame(''); return; }
-    const g = a.games[Number(v)], n = matchN(a);
+    const g = a.games[Number(v)], n = matchMode(a);
     e.seats = gameNames(a, g).slice();
     const near = a.games.filter(function (x) { return x.cfg; }).map(function (x) { return x.cfg; });
     e.gi = Number(v);
@@ -1649,7 +1680,7 @@ const A = {
     S.yf.types = t.filter(function (x) { return drop.indexOf(x) < 0; }).concat(on ? [] : [id]);
   },
   yPick: function (v) {
-    if (v === 'n:3' || v === 'n:4') { S.yf.n = Number(v[2]); return; }
+    if (v.slice(0, 2) === 'n:') { S.yf.n = Number(v.slice(2)); return; }
     const p = v.split(':'), k = p[0], val = k === 'kyoku' ? Number(p[1]) : p[1];
     S.yf[k] = S.yf[k] === val ? (k === 'kyoku' ? 0 : '') : val; // もう一度押すと未入力に戻る
   },
@@ -1695,7 +1726,11 @@ const A = {
 function dropDoubles() { if (!S.rules.wYakuman) for (const id in S.ym) if (YMM[id].only) delete S.ym[id]; }
 
 function render(focusKey) {
-  $('#mode').innerHTML = seg('players', [[4, '四麻'], [3, '三麻']], S.players);
+  $('#mode').innerHTML = seg('players', [[4, '四麻'], [3, '三麻'], [43, '4人3打ち']], S.players === 3 && S.ses[3].out ? 43 : S.players);
+  const half = S.players === 3 && !!S.ses[3].out;
+  $('#four').hidden = S.players !== 43 && !half;
+  $('#four').innerHTML = seg('four', [['hand', '1局ごとに抜ける'], ['half', '半荘ごとに抜ける']], half ? 'half' : 'hand') + '<p class="note">' +
+    (half ? '打った3人で精算します。「抜」の名前を選び直すと、選んだ人と席が入れ替わります。成績は三麻に入ります。' : '局ごとに1人ずつ抜け、半荘が終わったら4人全員の持ち点で精算します。') + '</p>';
   if (!S.opts.scoreTab && S.tab === 'score') S.tab = 'settle';
   document.querySelectorAll('#tabs button').forEach(function (b) {
     b.setAttribute('aria-pressed', b.dataset.v === S.tab);
