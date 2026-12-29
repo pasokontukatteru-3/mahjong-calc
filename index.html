@@ -149,6 +149,9 @@ small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--mute
 .up { min-height: 32px; padding: 2px 9px; font-size: 12px; color: var(--felt); border-color: var(--felt); white-space: nowrap; }
 .tobi { display: flex; flex-direction: column; gap: 8px; }
 .mergebox { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.hbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.hbtns .mergebox { flex: 1 1 100%; min-width: 0; }
+.edrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 8px; align-items: center; color: var(--fg); font-size: 15px; font-weight: 500; }
 .pick { text-align: left; width: 100%; padding: 8px 12px; }
 .pick small { display: block; margin-left: 0; overflow-wrap: anywhere; }
 .wide { width: 100%; min-height: 42px; }
@@ -362,14 +365,16 @@ function cleanNames(a) {
   return Array.isArray(a) && (a.length === 3 || a.length === 4) && a.every(function (x) { return typeof x === 'string' && x; })
     ? a.map(function (x) { return x.slice(0, 10); }) : null;
 }
-// 2人以上が飛んだ半荘の順位と、順位を変えるための情報。おかしければ捨てて、点数順の扱いに戻す
+// 記録時の精算ルールと、2人以上が飛んだ半荘の順位。おかしければ捨てて、点数順の扱いに戻す
 function cleanTobi(g, o, n) {
   const seat = function (x) { return Number.isInteger(x) && x >= 0 && x < n; }, c = g.cfg;
-  if (!isNums(g.rank, n) || !g.rank.every(function (x) { return seat(x - 1); })) return;
-  o.rank = g.rank.slice();
-  if (!isNums(g.order, n) || !g.order.every(function (x, k) { return seat(x) && g.order.indexOf(x) === k; })) return;
+  if (g.rank) {
+    if (!isNums(g.rank, n) || !g.rank.every(function (x) { return seat(x - 1); })) return;
+    o.rank = g.rank.slice();
+    if (!isNums(g.order, n) || !g.order.every(function (x, k) { return seat(x) && g.order.indexOf(x) === k; })) return;
+  }
   if (!c || !Number.isFinite(c.ret) || !isNums(c.uma, n)) return;
-  o.order = g.order.slice();
+  if (g.rank) o.order = g.order.slice();
   o.by = g.res.map(function (_, i) { return Array.isArray(g.by) && seat(g.by[i]) ? g.by[i] : null; });
   o.cfg = { ret: c.ret, uma: c.uma.slice(), round: String(c.round), tie: c.tie === 'split' ? 'split' : 'seat', tobi: Number(c.tobi) || 0 };
 }
@@ -451,7 +456,7 @@ function unmergeMatch(a, nextId) {
   return partsOf(a).map(function (p) { const g = a.games.slice(at, at + p.n); at += p.n; return fromParts(a, nextId(), g, [p]); });
 }
 // 読み込む対局のうち、まとめたり分けたりしてすでに端末にある半荘を除く。残らなければ null
-function gameKey(g) { return g.t ? g.t + '|' + g.res.slice().sort().join() : ''; }
+function gameKey(g) { return g.t ? 't' + g.t : ''; } // 点数や名前を直しても同じ半荘と分かるよう、記録時刻で見分ける
 function dropKnown(a, games, partIds) {
   const keepG = [], keepP = [];
   let at = 0;
@@ -463,7 +468,50 @@ function dropKnown(a, games, partIds) {
     const last = !g.length || rest.indexOf(g[g.length - 1]) >= 0;
     keepP.push(Object.assign({}, p, { n: rest.length, chips: last ? p.chips : p.chips.map(function () { return 0; }) }));
   });
+  if (keepG.length === a.games.length && keepP.length === partsOf(a).length) return a;
   return keepP.length ? fromParts(a, a.id, keepG, keepP) : null;
+}
+// ---- 保存した対局を直す ----
+function makeGame(pts, cfg, ord, by, t) {
+  const r = settle(pts, cfg, { ord: ord, by: by }), g = { pts: pts, res: r.res };
+  if (t) g.t = t;
+  if (busted(pts).length > 1) { g.rank = r.rank; g.order = r.order; }
+  g.by = pts.map(function (p, i) { return p < 0 && by[i] != null ? by[i] : null; });
+  g.cfg = { ret: cfg.ret, uma: cfg.uma.slice(), round: cfg.round, tie: cfg.tie, tobi: Number(cfg.tobi) || 0 };
+  return g;
+}
+// 記録時のルール。残っていない古い記録は、保存済みの結果と計算が合うルールを候補から探す
+function rulesOf(g, cands) {
+  const n = g.pts.length, none = new Array(n).fill(null);
+  if (g.cfg) return { cfg: g.cfg, by: g.by || none, sure: true };
+  const same = function (c, by) { return settle(g.pts, c, { by: by }).res.join() === g.res.join(); };
+  const b = busted(g.pts);
+  for (const c of cands) {
+    if (same(c, none)) return { cfg: c, by: none, sure: true };
+    if (b.length === 1 && Number(c.tobi)) for (let j = 0; j < n; j++) {
+      const by = none.slice(); by[b[0]] = j;
+      if (j !== b[0] && same(c, by)) return { cfg: c, by: by, sure: true };
+    }
+  }
+  return { cfg: cands[0], by: none, sure: false };
+}
+function removeGame(a, gi) {
+  let at = 0;
+  const parts = partsOf(a).map(function (p) {
+    const hit = gi >= at && gi < at + p.n; at += p.n;
+    return hit ? Object.assign({}, p, { n: p.n - 1 }) : p;
+  }).filter(function (p) { return p.n || p.chips.some(function (x) { return x !== 0; }); });
+  const o = Object.assign({}, a, { games: a.games.filter(function (g, i) { return i !== gi; }) });
+  delete o.parts;
+  if (parts.length > 1) o.parts = parts;
+  return o;
+}
+function withChips(a, chips) { // まとめた対局では、増減の差を最後の単位に入れる
+  const o = Object.assign({}, a, { chips: chips.slice() });
+  if (a.parts) o.parts = a.parts.map(function (p, k) {
+    return k < a.parts.length - 1 ? p : Object.assign({}, p, { chips: p.chips.map(function (c, i) { return c + chips[i] - a.chips[i]; }) });
+  });
+  return o;
 }
 function cleanParts(parts, a) {
   const n = a.names.length;
@@ -535,7 +583,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false },
-  merge: null, cut: null, openId: null, histMsg: '', arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
+  merge: null, cut: null, edit: null, openId: null, histMsg: '', arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
 (function load() {
@@ -909,7 +957,7 @@ function sessionTable(names, games, chips, rate, chipPt, deletable) {
     g.res.forEach(function (t, i) { tot[i] += t; });
     const armed = deletable && S.arm === 'del' + gi;
     return '<tr><td>' + (gi + 1) + (g.t ? '<small class="raw">' + hm(g.t) + '</small>' : '') + '</td>' +
-      g.res.map(function (t, i) { return '<td>' + ptCell(t) + (g.pts ? '<small class="raw">' + fmt(g.pts[i]) + (g.rank && g.pts[i] < 0 ? '<br>' + g.rank[i] + '位' : '') + '</small>' : '') + (deletable && g.cfg ? upButton('gup', gi + ':', g.pts, g, i) : '') + '</td>'; }).join('') +
+      g.res.map(function (t, i) { return '<td>' + ptCell(t) + (g.pts ? '<small class="raw">' + fmt(g.pts[i]) + (g.rank && g.pts[i] < 0 ? '<br>' + g.rank[i] + '位' : '') + '</small>' : '') + (deletable && g.cfg && g.order ? upButton('gup', gi + ':', g.pts, g, i) : '') + '</td>'; }).join('') +
       '<td class="x">' + (deletable ? '<button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="del" data-v="' + gi + '" aria-label="' + (gi + 1) + '半荘目を消す">' + (armed ? '消す？' : '×') + '</button>' : '') + '</td></tr>';
   }).join('');
   const grand = tot.map(function (t, i) { return t + Math.round(chips[i] * chipPt * 10); });
@@ -1014,6 +1062,80 @@ function mergeHTML() {
     '<div class="grid2"><button type="button" class="ghost" data-a="mergeMode" data-v="">やめる</button>' +
     '<button type="button" class="primary" data-a="mergeDo" data-v=""' + (picked.length > 1 ? '' : ' disabled') + '>' + (picked.length > 1 ? picked.length + '件をまとめる' : 'まとめる') + '</button></div></div>';
 }
+// 編集画面。入力途中の値は S.edit に持つ
+function ptBox(attr, i, label, val) {
+  return '<div class="ptw"><button type="button" class="pm" data-pm="' + i + '" aria-label="' + label + 'のプラス・マイナスを切り替え">±</button>' +
+    '<input class="pt" ' + attr + '="' + i + '" inputmode="numeric" autocomplete="off" aria-label="' + label + '" value="' + esc(val) + '"></div>';
+}
+function editHTML(a) {
+  const id = String(a.id), e = S.edit;
+  if (!e || e.id !== id) return '<button type="button" class="ghost" data-a="edit" data-v="' + id + '">この対局を編集</button>';
+  let h = '<div class="mergebox"><h2>編集</h2>' + (e.msg ? '<p class="note" role="status">' + e.msg + '</p>' : '');
+  if (e.gi === null) {
+    h += (a.games.length ? '<div class="lbl">持ち点を直す半荘<div class="chips">' + a.games.map(function (g, i) {
+      return '<button type="button" class="chip" data-a="edGame" data-v="' + i + '"' + (g.pts ? '' : ' disabled') + '>' + (i + 1) + '半荘目</button>';
+    }).join('') + '</div></div>' : '') +
+      '<div class="lbl">名前とチップ' + a.names.map(function (nm, i) {
+        return '<div class="edrow"><input data-en="' + i + '" list="rosterlist" maxlength="10" autocomplete="off" aria-label="' + esc(nm) + 'の新しい名前" value="' + esc(e.names[i]) + '">' +
+          ptBox('data-ec', i, esc(nm) + 'のチップ', e.chips[i]) + '<span class="unit">枚</span></div>';
+      }).join('') + '</div><datalist id="rosterlist">' + S.roster.map(function (r) { return '<option value="' + esc(r) + '">'; }).join('') + '</datalist>' +
+      '<p class="note">名前を変えると、この対局の成績は新しい名前の通算に入ります。ほかの対局の名前は変わりません。</p><div id="edprev" class="tobi"></div>' +
+      '<div class="grid2"><button type="button" class="ghost" data-a="edit" data-v="">閉じる</button><button type="button" class="primary" id="edsave" data-a="edNames" data-v="">名前とチップを保存</button></div>';
+  } else {
+    const armed = S.arm === 'edel';
+    h += '<div class="lbl">' + (e.gi + 1) + '半荘目の持ち点' + a.names.map(function (nm, i) {
+      return '<div class="edrow"><span class="nmv">' + esc(nm) + '</span>' + ptBox('data-ep', i, esc(nm) + 'の持ち点', e.vals[i]) + '<span class="unit">' + (e.u1000 ? ',000点' : '点') + '</span></div>';
+    }).join('') + '</div>' +
+      (e.rule.sure ? '' : '<p class="warn">記録したときの精算ルールが分からないため、いまの「精算ルール」で計算し直します。</p>') +
+      '<div id="edprev" class="tobi"></div>' +
+      '<div class="grid2"><button type="button" class="ghost" data-a="edGame" data-v="">戻る</button><button type="button" class="primary" id="edsave" data-a="edPts" data-v="">この半荘を直す</button></div>' +
+      (a.games.length > 1 ? '<div><button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="edel" data-v="">' + (armed ? 'もう一度押すと消去' : 'この半荘を消す') + '</button></div>' : '');
+  }
+  return h + '</div>';
+}
+function editMatch() { return S.edit ? normMatch(S.archive.find(function (a) { return String(a.id) === S.edit.id; })) : null; }
+function saveMatch(a) { S.archive = S.archive.map(function (x) { return x.id === a.id ? a : x; }); }
+// 入力に合わせて、確認表示と保存ボタンだけを更新する
+function renderEdit() {
+  const e = S.edit, box = $('#edprev');
+  if (!e || !box) return;
+  const a = editMatch(), btn = $('#edsave');
+  e.ok = null;
+  if (e.gi === null) {
+    const names = e.names.map(function (x) { return x.trim(); }), chips = e.chips.map(function (x) { return parsePt(x) || 0; });
+    const badChip = e.chips.some(function (x) { const v = parsePt(x); return v !== null && (!Number.isInteger(v) || Math.abs(v) > 9999); });
+    const sum = badChip ? 0 : chips.reduce(function (s, x) { return s + x; }, 0);
+    const err = names.some(function (x) { return !x; }) ? '名前を入力してください' : new Set(names).size < names.length ? '同じ名前が2人います' : badChip ? 'チップは整数で入力してください' : '';
+    if (!err) e.ok = { names: names, chips: chips };
+    box.innerHTML = err || sum ? '<div class="sum bad"><span>' + (err || 'チップの増減の合計が' + signed(sum, '枚') + 'ずれています') + '</span></div>' : '';
+    btn.disabled = !e.ok;
+    return;
+  }
+  const g = a.games[e.gi], total = g.pts.reduce(function (s, x) { return s + x; }, 0), unit = e.u1000 ? 1000 : 100;
+  const vals = e.vals.map(function (x) { const v = parsePt(x); return v === null || isNaN(v) || !e.u1000 || Math.abs(v) >= 1000 ? v : v * 1000; });
+  const blanks = vals.filter(function (v) { return v === null; }).length, known = vals.reduce(function (s, v) { return s + (v || 0); }, 0);
+  const bad = vals.some(function (v) { return v !== null && (isNaN(v) || v % unit !== 0); });
+  document.querySelectorAll('[data-ep]').forEach(function (el, i) { el.placeholder = blanks === 1 && vals[i] === null && !bad ? fmt((total - known) / (e.u1000 ? 1000 : 1)) : ''; });
+  let msg = '';
+  if (bad) msg = e.u1000 ? '千点単位の整数で入力してください（42 → 42,000点）' : '100点単位の数字で入力してください';
+  else if (blanks > 1) msg = 'あと' + (blanks - 1) + '人分を入力';
+  else if (!blanks && known !== total) msg = known > total ? fmt(known - total) + '点多い' : fmt(total - known) + '点足りない';
+  btn.disabled = !!msg;
+  if (msg) { box.innerHTML = '<div class="sum bad"><span>' + msg + '</span><span>合計 ' + fmt(bad ? total : known) + ' / ' + fmt(total) + '点</span></div>'; return; }
+  const pts = vals.map(function (v) { return v === null ? total - known : v; }), c = e.rule.cfg;
+  if (e.key !== pts.join()) { // 点数が変わったら飛んだ人の順位は決め直し
+    e.key = pts.join(); e.ord = null;
+    e.by = e.by.map(function (j, i) { return pts[i] < 0 ? j : null; });
+  }
+  const r = settle(pts, c, { ord: e.ord, by: e.by }), prize = Number(c.tobi) || 0;
+  e.ok = { pts: pts, order: r.order };
+  box.innerHTML = '<ul class="preview">' + r.order.map(function (i) {
+    return '<li><span class="rk">' + r.rank[i] + '位</span><span class="nmv">' + esc(a.names[i]) + '　<span class="unit">' + fmt(pts[i]) + '点</span> ' + upButton('edUp', '', pts, r, i) + '</span>' + ptCell(r.res[i]) + '</li>';
+  }).join('') + '</ul>' + (prize ? busted(pts).map(function (i) {
+    return '<div class="crow"><span class="nmv">' + esc(a.names[i]) + 'を飛ばした人</span><select data-eby="' + i + '" aria-label="' + esc(a.names[i]) + 'を飛ばした人"><option value="">飛び賞なし</option>' +
+      a.names.map(function (nm, j) { return j === i ? '' : '<option value="' + j + '"' + (e.by[i] === j ? ' selected' : '') + '>' + esc(nm) + '</option>'; }).join('') + '</select></div>';
+  }).join('') : '');
+}
 function cutHTML(a) {
   const n = a.games.length, id = String(a.id);
   if (S.cut !== id) return a.parts || n > 1 ? '<button type="button" class="ghost" data-a="cutMode" data-v="' + id + '">この対局を分ける</button>' : '';
@@ -1042,12 +1164,13 @@ function renderHistory() {
       const armed = S.arm === 'hdel' + a.id;
       return '<details id="h' + a.id + '"><summary>' + dateStr(a.date) + '　' + (a.names.length === 4 ? '四麻' : '三麻') + '・' + a.games.length + '半荘' +
         '<span class="hsum">' + a.names.map(function (nm, i) { return esc(nm) + ' ' + ptCell(t.grand[i]); }).join('') + '</span></summary>' +
-        '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + cutHTML(normMatch(a)) +
+        '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + '<div class="hbtns">' + editHTML(normMatch(a)) + cutHTML(normMatch(a)) + '</div>' +
         '<div><button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="hdel" data-v="' + a.id + '">' + (armed ? 'もう一度押すと消去' : 'この対局を履歴から消す') + '</button></div></div></details>';
     }).join('');
   }
   root.innerHTML = html;
   const newest = S.archive.length ? 'h' + S.archive[S.archive.length - 1].id : '';
+  renderEdit();
   if (S.openId) { open['h' + S.openId] = true; S.openId = null; }
   root.querySelectorAll('details').forEach(function (d) { if (d.id in open ? open[d.id] : (d.id === newest || d.id === 'd-stats')) d.open = true; });
 }
@@ -1168,12 +1291,8 @@ const A = {
   cfgReset: function () { const n = S.players; S.cfg[n] = Object.assign(defCfg(n), { rate: S.cfg[n].rate, chipPt: S.cfg[n].chipPt }); buildSettle(); },
   record: function () {
     if (!S.pending) return;
-    const p = S.pending, c = S.cfg[S.players], g = { pts: p.pts, res: p.r.res, t: Date.now() };
-    if (busted(p.pts).length > 1) { // あとで順位を変えられるよう、記録時のルールも残す
-      g.rank = p.r.rank; g.order = p.r.order; g.by = S.by.slice();
-      g.cfg = { ret: c.ret, uma: c.uma.slice(), round: c.round, tie: c.tie, tobi: c.tobi };
-    }
-    S.ses[S.players].games.push(g);
+    // あとで順位や点数を直せるよう、記録時のルールも残す
+    S.ses[S.players].games.push(makeGame(S.pending.pts, S.cfg[S.players], S.ord, S.by, Date.now()));
     S.ord = null; S.by = []; S.ptsKey = '';
     document.querySelectorAll('#rows .pt').forEach(function (el) { el.value = ''; });
   },
@@ -1202,9 +1321,54 @@ const A = {
   },
   hdel: function (v) {
     if (S.arm !== 'hdel' + v) { S.arm = 'hdel' + v; return; }
-    S.archive = S.archive.filter(function (a) { return String(a.id) !== String(v); }); S.arm = null;
+    S.archive = S.archive.filter(function (a) { return String(a.id) !== String(v); }); S.arm = null; S.edit = null; S.cut = null; if (S.merge) S.merge = [];
   },
-  mergeMode: function (v) { S.merge = v ? [] : null; S.cut = null; },
+  edit: function (v) {
+    S.merge = null; S.cut = null; S.edit = null;
+    if (!v) return;
+    S.edit = { id: v };
+    const a = editMatch();
+    Object.assign(S.edit, { gi: null, names: a.names.slice(), chips: a.chips.map(String) });
+  },
+  edGame: function (v) {
+    const e = S.edit, a = editMatch();
+    e.msg = '';
+    if (v === '') { e.gi = null; return; }
+    const g = a.games[Number(v)], n = a.names.length;
+    const near = a.games.filter(function (x) { return x.cfg; }).map(function (x) { return x.cfg; });
+    e.gi = Number(v);
+    e.rule = rulesOf(g, [S.cfg[n]].concat(near, [defCfg(n)]));
+    e.u1000 = S.opts.unit1000 && g.pts.every(function (p) { return p % 1000 === 0; });
+    e.vals = g.pts.map(function (p) { return String(e.u1000 ? p / 1000 : p); });
+    const b = g.order ? g.order.filter(function (i) { return g.pts[i] < 0; }) : [];
+    e.by = e.rule.by.slice(); e.key = g.pts.join();
+    e.ord = b.length > 1 && new Set(b.map(function (i) { return g.rank[i]; })).size === b.length ? b : null;
+  },
+  edUp: function (v) { const e = S.edit; if (e.ok) e.ord = raised(e.ok.order, e.ok.pts, Number(v)); },
+  edPts: function () {
+    const e = S.edit, a = editMatch();
+    if (!e.ok) return;
+    const games = a.games.slice();
+    games[e.gi] = makeGame(e.ok.pts, e.rule.cfg, e.ord, e.by, games[e.gi].t);
+    saveMatch(Object.assign({}, a, { games: games }));
+    e.msg = (e.gi + 1) + '半荘目を直しました。'; e.gi = null;
+  },
+  edel: function () {
+    if (S.arm !== 'edel') { S.arm = 'edel'; return; }
+    const e = S.edit;
+    saveMatch(removeGame(editMatch(), e.gi));
+    e.msg = (e.gi + 1) + '半荘目を消しました。'; e.gi = null; S.arm = null;
+  },
+  edNames: function () {
+    const e = S.edit;
+    if (!e.ok) return;
+    const a = editMatch();
+    e.ok.names.forEach(function (nm) { if (a.names.indexOf(nm) < 0) addRoster(nm); });
+    saveMatch(Object.assign(withChips(a, e.ok.chips), { names: e.ok.names }));
+    e.names = e.ok.names.slice(); e.chips = e.ok.chips.map(String); e.msg = '名前とチップを保存しました。';
+    renderNames();
+  },
+  mergeMode: function (v) { S.merge = v ? [] : null; S.cut = null; S.edit = null; },
   mergePick: function (v) {
     const i = S.merge.indexOf(v);
     if (i >= 0) S.merge.splice(i, 1); else S.merge.push(v);
@@ -1216,7 +1380,7 @@ const A = {
     replaceMatches(S.merge, [m]);
     S.merge = null; S.openId = m.id; S.histMsg = l.length + '件の対局を1つにまとめました。';
   },
-  cutMode: function (v) { S.cut = v || null; S.merge = null; },
+  cutMode: function (v) { S.cut = v || null; S.merge = null; S.edit = null; },
   cutAt: function (v) {
     const p = v.split(':'), a = S.archive.find(function (x) { return String(x.id) === p[0]; });
     const r = splitMatch(normMatch(a), Number(p[1]), newId(), newId());
@@ -1275,9 +1439,9 @@ document.addEventListener('click', function (e) {
   const b = e.target.closest('[data-a]');
   if (!b || b.disabled) return;
   const a = b.dataset.a, v = b.dataset.v;
-  if (a !== 'del' && a !== 'reset' && a !== 'hdel') S.arm = null;
+  if (a !== 'del' && a !== 'reset' && a !== 'hdel' && a !== 'edel') S.arm = null;
   S.histMsg = '';
-  if (a === 'tab') { S.merge = null; S.cut = null; }
+  if (a === 'tab') { S.merge = null; S.cut = null; S.edit = null; }
   A[a](v);
   save();
   render(a + '|' + v);
@@ -1290,6 +1454,14 @@ document.addEventListener('input', function (e) {
     if (el.value === '__new__') { S.editName = i; renderNames(); $('#nmw' + i + ' input').focus(); return; }
     setName(i, el.value);
     renderNames();
+  } else if (S.edit && (el.dataset.ep || el.dataset.ec || el.dataset.en || el.dataset.eby)) {
+    const d = el.dataset, e2 = S.edit;
+    if (d.ep) e2.vals[d.ep] = el.value;
+    else if (d.ec) e2.chips[d.ec] = el.value;
+    else if (d.en) e2.names[d.en] = el.value;
+    else e2.by[d.eby] = el.value === '' ? null : Number(el.value);
+    renderEdit();
+    return;
   } else if (el.dataset.by) { S.by[Number(el.dataset.by)] = el.value === '' ? null : Number(el.value);
   } else if (el.id === 'newname') { return;
   } else if (el.dataset.c) {
