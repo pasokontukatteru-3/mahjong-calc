@@ -191,6 +191,22 @@ table.stats th, table.stats td { padding-inline: 5px; }
 .qrurl { text-align: center; overflow-wrap: anywhere; user-select: all; }
 small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
 .hsum { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 6px 4px; margin-top: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
+:root { --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#4a3aa7; --s8:#e34948; }
+@media (prefers-color-scheme: dark) { :root { --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9085e9; --s8:#e66767; } }
+.years { margin-bottom: 10px; }
+.th { margin: 18px 0 2px; font-size: 15px; }
+.tleg { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px 14px; margin: 6px 0; font-size: 14px; }
+.tleg > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tleg i { flex: none; width: 14px; height: 3px; border-radius: 2px; }
+.tn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv { font-variant-numeric: tabular-nums; }
+#trend { display: block; width: 100%; max-width: 560px; touch-action: pan-y; cursor: crosshair; -webkit-user-select: none; user-select: none; }
+#trend text { font-size: 11px; fill: var(--muted); }
+#trend .tname { font-size: 12px; fill: var(--fg); }
+#trend path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#trend .grid { stroke: var(--line); stroke-width: 1; }
+#trend .zero, #trend .cross { stroke: var(--muted); stroke-width: 1; }
+#trend .tdot { stroke: var(--surface); stroke-width: 2; }
 .year { border: 0; background: none; }
 .year > summary { padding: 10px 2px; font-size: 18px; border-bottom: 1px solid var(--line); }
 .ylist { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
@@ -713,7 +729,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true, histRate: true },
-  merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', histN: {}, histEnter: true, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
+  merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', statYear: 0, histN: {}, histEnter: true, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
 // かける数を入れずに保存した以前の対局にも、いまの設定の数を入れる（移行のとき一度だけ）
@@ -1175,11 +1191,113 @@ function filterHTML(sel) {
       return '<button type="button" class="chip" data-a="filt" data-v="' + esc(nm) + '" aria-pressed="' + (sel.indexOf(nm) >= 0) + '">' + esc(nm) + '</button>';
     }).join('') + '</div><p class="note">' + msg + '</p></div></details>';
 }
+// 通算成績で選べる年（新しい順）と、いま選んでいる年（0 は全期間）
+function statYears() {
+  const y = [];
+  S.archive.forEach(function (a) { const v = new Date(a.date).getFullYear(); if (matchMode(a) === S.players && y.indexOf(v) < 0) y.push(v); });
+  return y.sort(function (p, q) { return q - p; });
+}
+function yearHTML(years, year) {
+  return '<div class="chips years" role="group" aria-label="集計する期間">' + [0].concat(years).map(function (y) {
+    return '<button type="button" class="chip" data-a="statYear" data-v="' + y + '" aria-pressed="' + (y === year) + '">' + (y ? y + '年' : '全期間') + '</button>';
+  }).join('') + '</div>';
+}
+
+// 合計の推移グラフ。色は人ごとに固定し、絞り込みや順位では変えない（色数の上限の8人まで）
+let TREND = null;
+const TW = 320, TH = 200, TL = 48, TT = 10, TB = 178;
+function trendHTML(steps, order) {
+  TREND = null;
+  if (!steps.length) return '';
+  const people = statsPeople(), used = {};
+  const pick = order.slice().sort(function (x, y) { return people.indexOf(x) - people.indexOf(y); }).slice(0, 8);
+  pick.forEach(function (nm) { const i = people.indexOf(nm); if (i < 8) used[i] = nm; });
+  const slot = pick.map(function (nm) {
+    let i = people.indexOf(nm);
+    if (i >= 8) { i = 0; while (used[i]) i++; used[i] = nm; }
+    return i + 1;
+  });
+  const val = function (k, nm) { return k ? steps[k - 1].v[nm] || 0 : 0; };
+  let lo = 0, hi = 0;
+  steps.forEach(function (_, k) { pick.forEach(function (nm) { const v = val(k + 1, nm); lo = Math.min(lo, v); hi = Math.max(hi, v); }); });
+  const raw = Math.max(hi - lo, 100) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const gap = [1, 2, 5, 10].map(function (m) { return m * mag; }).find(function (m) { return m >= raw; });
+  lo = Math.floor(lo / gap) * gap; hi = Math.ceil(hi / gap) * gap;
+  if (hi === lo) hi += gap;
+  const direct = pick.length > 1 && pick.length <= 4, right = direct ? 262 : 310;
+  const X = function (k) { return TL + (right - TL) * k / steps.length; };
+  const Y = function (v) { return TB - (TB - TT) * (v - lo) / (hi - lo); };
+  let svg = '';
+  for (let v = lo; v <= hi + gap / 2; v += gap) {
+    svg += '<line class="' + (Math.abs(v) < gap / 2 ? 'zero' : 'grid') + '" x1="' + TL + '" x2="' + right + '" y1="' + Y(v).toFixed(1) + '" y2="' + Y(v).toFixed(1) + '"/>' +
+      '<text x="' + (TL - 5) + '" y="' + (Y(v) + 4).toFixed(1) + '" text-anchor="end">' + signed(Math.round(v / 10), '') + '</text>';
+  }
+  const md = function (t) { const d = new Date(t); return (new Date(steps[0].d).getFullYear() !== new Date(steps[steps.length - 1].d).getFullYear() ? d.getFullYear() + '/' : '') + (d.getMonth() + 1) + '/' + d.getDate(); };
+  const a = md(steps[0].d), b = md(steps[steps.length - 1].d);
+  svg += '<text x="' + TL + '" y="195">' + a + '</text>' + (a !== b ? '<text x="' + right + '" y="195" text-anchor="end">' + b + '</text>' : '');
+  pick.forEach(function (nm, i) {
+    let d = '';
+    for (let k = 0; k <= steps.length; k++) d += (k ? 'L' : 'M') + X(k).toFixed(1) + ' ' + Y(val(k, nm)).toFixed(1);
+    svg += '<path d="' + d + '" style="stroke:var(--s' + slot[i] + ')"/>';
+  });
+  svg += '<line id="t-x" class="cross" x1="0" x2="0" y1="' + TT + '" y2="' + TB + '" visibility="hidden"/>';
+  pick.forEach(function (nm, i) {
+    svg += '<circle class="tdot" r="4" cx="' + X(steps.length).toFixed(1) + '" cy="' + Y(val(steps.length, nm)).toFixed(1) + '" style="fill:var(--s' + slot[i] + ')"/>';
+  });
+  if (direct) { // 線の右端に名前。重なる人は下の一覧だけで示す
+    const put = [];
+    pick.map(function (nm) { return [Y(val(steps.length, nm)), nm]; }).sort(function (p, q) { return p[0] - q[0]; }).forEach(function (p) {
+      if (put.length && p[0] - put[put.length - 1] < 13) return;
+      put.push(p[0]);
+      const c = Array.from(p[1]);
+      svg += '<text class="tname" x="' + (right + 8) + '" y="' + (p[0] + 4).toFixed(1) + '">' + esc(c.length > 4 ? c.slice(0, 3).join('') + '…' : p[1]) + '</text>';
+    });
+  }
+  TREND = { steps: steps, pick: pick, val: val, X: X, Y: Y, k: steps.length };
+  return '<h3 class="th">合計の推移</h3><p class="note" id="t-when" aria-live="polite">' + trendWhen(steps.length) + '</p>' +
+    '<div class="tleg">' + pick.map(function (nm, i) {
+      return '<span><i style="background:var(--s' + slot[i] + ')"></i><span class="tn">' + esc(nm) + '</span><b class="tv">' + ptCell(val(steps.length, nm)) + '</b></span>';
+    }).join('') + '</div>' +
+    '<svg id="trend" viewBox="0 0 ' + TW + ' ' + TH + '" tabindex="0" role="img" aria-label="合計の推移グラフ。左右の矢印キーで半荘ごとの合計を見られます">' + svg + '</svg>' +
+    '<p class="note">グラフを横になぞると、その時点の合計が見られます。' + (order.length > pick.length ? '半荘数の多い8人を表示しています。ほかの人は「メンバーで絞る」で選ぶと見られます。' : '') + '</p>';
+}
+function trendWhen(k) {
+  const st = TREND ? TREND.steps : null;
+  if (!st || k === st.length) return '最新の合計';
+  return k ? dateStr(st[k - 1].d) + '　' + st[k - 1].n + '半荘目まで' : '開始前';
+}
+function trendAt(k) {
+  if (!TREND || !$('#trend')) return;
+  k = TREND.k = Math.max(0, Math.min(TREND.steps.length, k));
+  const x = TREND.X(k).toFixed(1), line = $('#t-x');
+  line.setAttribute('x1', x); line.setAttribute('x2', x); line.setAttribute('visibility', 'visible');
+  $('#t-when').textContent = trendWhen(k);
+  const dots = document.querySelectorAll('.tdot'), vals = document.querySelectorAll('.tv');
+  TREND.pick.forEach(function (nm, i) {
+    dots[i].setAttribute('cx', x); dots[i].setAttribute('cy', TREND.Y(TREND.val(k, nm)).toFixed(1));
+    vals[i].innerHTML = ptCell(TREND.val(k, nm));
+  });
+}
+function trendPoint(e) {
+  const el = e.target.closest && e.target.closest('#trend');
+  if (!el || !TREND) return;
+  const r = el.getBoundingClientRect(), n = TREND.steps.length;
+  trendAt(Math.round(((e.clientX - r.left) * TW / r.width - TREND.X(0)) / (TREND.X(n) - TREND.X(0)) * n));
+}
+document.addEventListener('pointerdown', trendPoint);
+document.addEventListener('pointermove', trendPoint);
+document.addEventListener('keydown', function (e) {
+  if (e.target.id !== 'trend' || !TREND || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  trendAt(TREND.k + (e.key === 'ArrowLeft' ? -1 : 1));
+});
+
 function statsHTML(sel) {
-  const n = seatsOf(S.players), map = {}, order = [];
+  const n = seatsOf(S.players), map = {}, order = [], steps = [], cum = {};
+  const years = statYears(), year = years.indexOf(S.statYear) >= 0 ? S.statYear : 0;
   let anyRate = false, total = 0, chipSkip = false;
-  S.archive.forEach(function (a) {
-    if (matchMode(a) !== S.players) return;
+  S.archive.slice().sort(function (x, y) { return x.date - y.date; }).forEach(function (a) {
+    if (matchMode(a) !== S.players || (year && new Date(a.date).getFullYear() !== year)) return;
     const games = a.games.filter(function (g) { return matchMembers(gameNames(a, g), sel); }), per = {};
     const all = a.games.length ? games.length === a.games.length : matchMembers(a.names, sel); // チップは対局全体の精算なので、全半荘が対象のときだけ足す
     if (!games.length && !all) return;
@@ -1199,27 +1317,33 @@ function statsHTML(sel) {
         if (!show(nm)) return;
         const s = get(nm);
         s.games++; per[nm] += g.res[i];
+        cum[nm] = (cum[nm] || 0) + g.res[i];
         if (g.pts) {
           const r = rankOf(g, i);
           s.ranks[r]++; s.rankSum += r + 1; s.ranked++;
         }
       });
+      steps.push({ d: a.date, n: steps.length + 1, v: Object.assign({}, cum) });
     });
+    if (all && steps.length) { // チップは対局の最後の半荘に足す
+      a.names.forEach(function (nm, i) { if (show(nm)) cum[nm] = (cum[nm] || 0) + Math.round((chips[i] || 0) * chipPt * 10); });
+      steps[steps.length - 1].v = Object.assign({}, cum);
+    } else if (all) a.names.forEach(function (nm, i) { if (show(nm)) cum[nm] = (cum[nm] || 0) + Math.round((chips[i] || 0) * chipPt * 10); });
     for (const nm in per) { map[nm].pt += per[nm]; map[nm].yen += Math.round(per[nm] * rate / 10); }
   });
   if (!statsPeople().length) return '';
   const skipNote = chipSkip ? '途中でメンバーが替わった対局のチップは、絞り込み中は合計に入れていません。' : '';
   order.sort(function (x, y) { return map[y].pt - map[x].pt; });
   const mode = MODE_NAME[S.players];
-  return '<details id="d-stats"><summary>通算成績（' + mode + '）</summary><div class="body">' + filterHTML(sel) +
-    (!order.length ? '<p class="empty">このメンバーでの対局はまだありません。</p></div></details>' :
+  return '<details id="d-stats"><summary>通算成績（' + mode + (year ? '・' + year + '年' : '') + '）</summary><div class="body">' + yearHTML(years, year) + filterHTML(sel) +
+    (!order.length ? '<p class="empty">このメンバーでの対局は' + (year ? year + '年には' : 'まだ') + 'ありません。</p></div></details>' :
     '<p class="note">対象：' + total + '半荘</p><div class="scroll"><table class="stats"><thead><tr>' +
     '<th>名前</th><th>合計' + (anyRate ? '<small class="raw">換算点</small>' : '') + '</th><th>平均順位<small class="raw">' + (n === 4 ? '1-2-3-4位' : '1-2-3位') + '</small></th></tr></thead><tbody>' +
     order.map(function (nm) {
       const s = map[nm];
       return '<tr><td>' + esc(nm) + '<small class="raw">' + s.games + '半荘</small></td><td>' + ptCell(s.pt) + (anyRate ? '<small class="raw">' + signed(s.yen, '') + '</small>' : '') +
         '</td><td><b>' + (s.ranked ? (s.rankSum / s.ranked).toFixed(2) : '—') + '</b><small class="raw">' + s.ranks.join('-') + '</small></td></tr>';
-    }).join('') + '</tbody></table></div>' +
+    }).join('') + '</tbody></table></div>' + trendHTML(steps, order) +
     '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同じ持ち点の順位は、記録したときのルールで数えます。' + (S.players === 3 ? '半荘ごとに抜ける4人3打ちも、ここに入ります。' : '') + 'ほかの遊び方の成績は右上で切り替えると見られます。' + skipNote + '</p></div></details>');
 }
 
@@ -1817,6 +1941,7 @@ const A = {
   bkIn: function () { $('#bkfile').click(); },
   filt: function (v) { const i = S.filter.indexOf(v); if (i < 0) S.filter.push(v); else S.filter.splice(i, 1); },
   filtAll: function () { S.filter = []; },
+  statYear: function (v) { S.statYear = Number(v); },
   rmName: function (v) { S.roster.splice(Number(v), 1); renderNames(); }
 };
 
