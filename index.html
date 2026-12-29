@@ -129,23 +129,30 @@ details .seg button[aria-pressed="true"], details .chip[aria-pressed="true"] { b
 .calc { font-variant-numeric: tabular-nums; font-size: 13px; margin: 0; }
 .calc b { font-size: 15px; }
 
-.prow { display: grid; grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 8px; align-items: center; }
-.grip { display: flex; align-items: center; justify-content: center; gap: 4px; width: 38px; min-height: 42px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.grip svg { width: 9px; height: 15px; fill: currentColor; opacity: .7; }
+.prow { display: grid; grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 8px; align-items: center; }
+button.nm { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 6px 10px; font-size: 16px; text-align: left; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+button.nm span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.nm::after { content: ""; flex: none; width: 7px; height: 11px; opacity: .55; background: linear-gradient(currentColor, currentColor) 0 0 / 100% 2px no-repeat, linear-gradient(currentColor, currentColor) 0 50% / 100% 2px no-repeat, linear-gradient(currentColor, currentColor) 0 100% / 100% 2px no-repeat; }
+#bench > .ghost { justify-self: start; align-self: flex-start; }
+#bench .off { justify-self: start; }
+#bench .prow .note { grid-column: 3 / -1; }
 .dragging .prow { transition: transform .15s; }
 .dragging .held { transition: none; position: relative; z-index: 2; background: var(--surface); border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, .28); }
+dialog { width: calc(100% - 32px); max-width: 420px; max-height: 80vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--fg); padding: 16px; }
+dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.sheet { display: flex; flex-direction: column; gap: 12px; }
+.sheet h3, .sheet p { margin: 0; }
+.sheet input { font-size: 16px; }
 @media (prefers-reduced-motion: reduce) { .dragging .prow { transition: none; } }
 .seat { font-family: var(--display); font-weight: 800; color: var(--muted); text-align: center; }
 input, select { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 6px 10px; }
 input.pt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 16px; }
-input.nm { font-size: 16px; }
 .ptw { position: relative; min-width: 0; }
 .ptw input.pt { padding-left: 42px; }
 .pm { position: absolute; left: 1px; top: 1px; bottom: 1px; width: 38px; border: 0; border-right: 1px solid var(--line); border-radius: 7px 0 0 7px; background: none; color: var(--felt); font-size: 17px; font-weight: 700; padding: 0; }
 details input, details select { background: var(--bg); font-size: 16px; }
 .unit { color: var(--muted); font-size: 12px; }
 .nmw { min-width: 0; }
-select.nm { font-size: 16px; }
 .crow { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 8px; align-items: center; }
 .crow .nmv { overflow-wrap: anywhere; }
 .addrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
@@ -248,8 +255,11 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
       <h2>終了時の持ち点（起家から順に）</h2>
       <button type="button" class="rule" id="rulelink" data-a="goRule" data-v=""></button>
       <div id="four" class="tobi" hidden></div>
-      <div id="rows" class="stack" style="gap:8px"></div>
-      <p class="note" id="seathint">左の「東・南…」を上下に動かすと、席順を変えられます。</p>
+      <div id="seats" class="stack" style="gap:8px">
+        <div id="rows" class="stack" style="gap:8px"></div>
+        <div id="bench" class="stack" style="gap:8px"></div>
+      </div>
+      <p class="note" id="seathint">名前を長押しして、入れ替えたい人のところへ動かすと席が替わります。</p>
       <div id="submsg" class="tobi"></div>
       <div id="sum" class="sum"></div>
       <ul id="preview" class="preview"></ul>
@@ -317,6 +327,7 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
 
   <section id="tab-score" class="stack" hidden></section>
 
+  <dialog id="sheet"></dialog>
   <div id="toast" role="status" hidden></div>
   <nav class="tabs" id="tabs" aria-label="画面の切り替え">
     <button type="button" data-a="tab" data-v="settle">対局</button>
@@ -729,8 +740,8 @@ const S = {
   rules: Object.assign(mRules(), { tsumoZon: true }),
   cfg: { 4: defCfg(4), 3: defCfg(3), 43: defCfg(43) },
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
-  roster: [], editName: null, archive: [],
-  opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true, histRate: true, seatMoved: false },
+  roster: [], pick: 0, archive: [],
+  opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true, histRate: true, seatSwap: false },
   merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', from: 'settle', statYear: 0, histN: {}, histEnter: true, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
@@ -758,6 +769,7 @@ function fillRate(list) { list.forEach(function (a) { if (!Number(a.rate)) a.rat
       const q = S.ses[n], len = Array.isArray(q.cols) ? q.cols.length : seatsOf(n);
       if (n !== 3 || typeof q.out !== 'string' || q.names.indexOf(q.out) >= 0) delete q.out;
       if (!Array.isArray(q.chips) || q.chips.length !== len) { delete q.cols; q.chips = new Array(seatsOf(n)).fill(0); }
+      cleanWait(q, q.wait);
       syncCols(q);
     });
     if (Array.isArray(j.archive)) S.archive = j.archive.filter(function (a) { return a && Array.isArray(a.games) && Array.isArray(a.names); });
@@ -850,6 +862,7 @@ function importBackup(text) {
     if (cols.length === seatsOf(n)) games.forEach(function (g) { if (!g.names) g.names = cols.slice(); });
     S.ses[n] = { names: names, cols: cols.slice(), games: games, chips: s.chips.slice() };
     if (n === 3 && typeof s.out === 'string' && s.out && names.indexOf(s.out) < 0) S.ses[n].out = s.out.slice(0, 10);
+    cleanWait(S.ses[n], s.wait);
     syncCols(S.ses[n]); resumed++;
   });
   if (fresh) {
@@ -1034,18 +1047,14 @@ function renderScore() {
 }
 
 // ---- 精算 ----
-function gripHTML(i, label) {
-  return '<button type="button" class="grip" data-grip="' + i + '" aria-label="' + (label === '抜' ? '抜け番' : label + '家') + 'の並べ替え。上下の矢印キーでも動かせます"><span class="seat">' + label + '</span><svg viewBox="0 0 10 16" aria-hidden="true"><path d="M5 1 8.5 5h-7zM5 15 1.5 11h7z"/></svg></button>';
-}
 function buildSettle() {
   const n = S.players, ses = S.ses[n], c = S.cfg[n];
-  S.editName = null;
   $('#rows').innerHTML = ses.names.map(function (nm, i) {
-    return '<div class="prow">' + gripHTML(i, SEATS[i]) + '<span class="nmw" id="nmw' + i + '"></span>' +
+    return '<div class="prow"><span class="seat">' + SEATS[i] + '</span><span class="nmw" id="nmw' + i + '"></span>' +
       '<div class="ptw"><button type="button" class="pm" data-pm="' + i + '" aria-label="' + SEATS[i] + '家の持ち点のプラス・マイナスを切り替え">±</button>' +
       '<input class="pt" id="pt' + n + '_' + i + '" data-i="' + i + '" inputmode="numeric" autocomplete="off" aria-label="' + SEATS[i] + '家の持ち点"></div>' +
       '<span class="unit">' + (S.opts.unit1000 ? ',000点' : '点') + '</span></div>';
-  }).join('') + (ses.out ? '<div class="prow">' + gripHTML(ses.names.length, '抜') + '<span class="nmw" id="nmw' + ses.names.length + '"></span><span class="note rest">この半荘はお休み</span></div>' : '');
+  }).join('');
   renderNames();
   $('#chips').innerHTML = '<div id="chiprows" class="stack" style="gap:8px"></div>' +
     '<label>チップ1枚あたりのpt<input id="c' + n + '_chipPt" data-c="chipPt" type="number" min="0" step="0.5" value="' + c.chipPt + '"></label>' +
@@ -1074,20 +1083,16 @@ function buildSettle() {
     '<div><button type="button" class="ghost" data-a="cfgReset" data-v="">' + '初期値に戻す' + '</button></div>';
 }
 
-// 名前欄。登録済みの名前から選ぶか、その場で追加する
+// 名前欄。押すと名前を選び、長押しで上下に動かすと席を入れ替える
+function seatOf(ses, i) { return i < ses.names.length ? SEATS[i] : '抜'; }
 function renderNames() {
-  const n = S.players, names = allNames(S.ses[n]), seat = function (i) { return i < S.ses[n].names.length ? SEATS[i] + '家' : '抜け番'; };
+  const ses = S.ses[S.players], n = ses.names.length, names = allNames(ses);
+  $('#bench').innerHTML = names.slice(n).map(function (nm, k) {
+    return '<div class="prow"><span class="seat">抜</span><span class="nmw" id="nmw' + (n + k) + '"></span>' +
+      (ses.out && !k ? '<span class="note">この半荘はお休み</span>' : '<button type="button" class="ghost off" data-a="rmWait" data-v="' + (n + k) + '" aria-label="' + esc(nm) + 'を抜け番から外す">外す</button>') + '</div>';
+  }).join('') + '<button type="button" class="ghost" data-a="pickName" data-v="' + names.length + '">＋ 抜け番を追加</button>';
   names.forEach(function (nm, i) {
-    const w = $('#nmw' + i);
-    if (!w) return;
-    if (S.editName === i) {
-      w.innerHTML = '<input class="nm" id="nm' + n + '_' + i + '" data-i="' + i + '" maxlength="10" placeholder="名前を入力" autocomplete="off" aria-label="' + seat(i) + 'の新しい名前">';
-      return;
-    }
-    const opts = [nm].concat(names, S.roster).filter(function (r, k, l) { return l.indexOf(r) === k; });
-    w.innerHTML = '<select class="nm" id="nm' + n + '_' + i + '" data-i="' + i + '" aria-label="' + seat(i) + 'の名前">' +
-      opts.map(function (o) { return '<option value="' + esc(o) + '"' + (o === nm ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') +
-      '<option value="__new__">＋ 名前を追加…</option></select>';
+    $('#nmw' + i).innerHTML = '<button type="button" class="nm" data-a="pickName" data-v="' + i + '" data-seat="' + i + '" aria-label="' + (i < n ? SEATS[i] + '家' : '抜け番') + '：' + esc(nm) + '。押すと名前を選び、上下の矢印キーで入れ替えます"><span>' + esc(nm) + '</span></button>';
   });
   const ml = $('#memberlist');
   ml.innerHTML = S.roster.length ? S.roster.map(function (r, i) {
@@ -1096,20 +1101,35 @@ function renderNames() {
 }
 function addRoster(v) {
   v = String(v).trim().slice(0, 10);
-  if (v && v !== '__new__' && S.roster.indexOf(v) < 0) S.roster.push(v);
+  if (v && S.roster.indexOf(v) < 0) S.roster.push(v);
   return v;
 }
-function allNames(ses) { return ses.out ? ses.names.concat(ses.out) : ses.names.slice(); } // 抜け番は最後
+function allNames(ses) { return ses.names.concat(ses.out || [], ses.wait || []); } // 席に着いている人、抜け番の順
+function putNames(ses, names) { // allNames と同じ並びで書き戻す
+  const n = ses.names.length;
+  ses.names = names.slice(0, n);
+  if (ses.out) ses.out = names[n];
+  setWait(ses, names.slice(n + (ses.out ? 1 : 0)));
+  syncCols(ses);
+}
+function setWait(ses, list) { if (list.length) ses.wait = list; else delete ses.wait; }
+function cleanWait(ses, list) { // ほかの席と重ならない名前だけ残す
+  const seen = ses.names.concat(ses.out || []);
+  setWait(ses, (Array.isArray(list) ? list : []).filter(function (x) {
+    if (typeof x !== 'string' || !x || x.length > 10 || seen.indexOf(x) >= 0) return false;
+    seen.push(x); return true;
+  }).slice(0, 8));
+}
 function setOut(on) { // 三麻を4人で回すとき（半荘ごとに抜ける）の抜け番
   const ses = S.ses[3];
   if (!on) { if (ses.out) ses.lastOut = ses.out; delete ses.out; }
   else if (!ses.out) {
-    ses.out = [ses.lastOut].concat(S.roster, ['D', 'E', 'F', 'G']).find(function (x) { return x && ses.names.indexOf(x) < 0; });
+    ses.out = [ses.lastOut].concat(S.roster, ['D', 'E', 'F', 'G']).find(function (x) { return x && allNames(ses).indexOf(x) < 0; });
   }
   syncCols(ses);
 }
 function setName(i, v) { // 他の席が同じ名前なら入れ替える。保存済みの半荘は変わらない
-  const ses = S.ses[S.players], names = allNames(ses), n = ses.names.length, j = names.indexOf(v), from = names[i];
+  const ses = S.ses[S.players], names = allNames(ses), j = names.indexOf(v), from = names[i];
   if (from === v) return;
   if (j >= 0) names[j] = from;
   else { // 人が替わったのか、名前を直しただけかは分からないので、あとから選べるようにする
@@ -1118,68 +1138,93 @@ function setName(i, v) { // 他の席が同じ名前なら入れ替える。保�
     S.subs = S.subs.filter(function (x) { return x.from !== x.to; });
   }
   names[i] = v;
-  ses.names = names.slice(0, n);
-  if (ses.out) ses.out = names[n];
-  syncCols(ses);
+  putNames(ses, names);
 }
-// 席を動かす。入力中の持ち点・飛ばした人・決めた順位も人についていく
-function moveSeat(from, to) {
+// 2人の席を入れ替える。入力中の持ち点・飛ばした人・決めた順位も人についていく
+function swapSeat(from, to) {
   const ses = S.ses[S.players], names = allNames(ses), n = ses.names.length, vals = ptValues();
   if (from === to || to < 0 || to >= names.length) return false;
   const before = { action: 'seat', data: dataText(), vals: vals, players: S.players, tab: S.tab };
-  const idx = names.map(function (_, i) { return i; });
-  idx.splice(to, 0, idx.splice(from, 1)[0]); // idx[新しい席] = 元の席
-  ses.names = idx.slice(0, n).map(function (k) { return names[k]; });
-  if (ses.out) ses.out = names[idx[n]];
-  syncCols(ses);
-  const out = ses.out && idx[n] !== n;
+  const idx = names.map(function (_, i) { return i === from ? to : i === to ? from : i; }); // idx[新しい席] = 元の席
+  putNames(ses, idx.map(function (k) { return names[k]; }));
+  const lo = Math.min(from, to), hi = Math.max(from, to), sub = lo < n && hi >= n; // sub: 抜け番と交代
   const at = function (k) { return idx.indexOf(k); };
-  S.by = out ? [] : idx.slice(0, n).map(function (k) { return S.by[k] == null ? null : at(S.by[k]); });
-  S.ord = out || !S.ord ? null : S.ord.map(at);
-  document.querySelectorAll('#rows .pt').forEach(function (el, i) { el.value = vals[idx[i]] || ''; });
-  S.ptsKey = !out && S.pending ? S.players + ':' + idx.slice(0, n).map(function (k) { return S.pending.pts[k]; }).join() : '';
-  S.editName = null; S.arm = null; S.opts.seatMoved = true;
+  if (lo < n) {
+    S.by = sub ? [] : idx.slice(0, n).map(function (k) { return S.by[k] == null ? null : at(S.by[k]); });
+    S.ord = sub || !S.ord ? null : S.ord.map(at);
+    document.querySelectorAll('#rows .pt').forEach(function (el, i) { el.value = vals[idx[i]] || ''; });
+    S.ptsKey = !sub && S.pending ? S.players + ':' + idx.slice(0, n).map(function (k) { return S.pending.pts[k]; }).join() : '';
+  }
+  S.arm = null; S.opts.seatSwap = true;
   save(); renderNames(); render();
-  if (out && vals[idx[n]]) toast(esc(ses.out) + 'を抜け番にしました。', before); else hideToast();
+  if (sub && vals[lo]) toast(esc(names[lo]) + 'を抜け番にしました。', before); else hideToast();
   return true;
 }
-let drag = null;
+let drag = null, quiet = 0; // quiet: 動かした直後の click（名前選び）を無視する期限
+function dragStart() {
+  drag.rows = Array.from(document.querySelectorAll('#rows .prow, #bench .prow'));
+  drag.tops = drag.rows.map(function (r) { return r.getBoundingClientRect().top; });
+  drag.on = true; drag.to = drag.i;
+  $('#seats').classList.add('dragging'); drag.rows[drag.i].classList.add('held');
+  if (navigator.vibrate) navigator.vibrate(15);
+}
 function dragTo(y) {
-  drag.dy = y - drag.y;
-  drag.to = clamp(drag.i + Math.round(drag.dy / drag.h), 0, drag.rows.length - 1);
+  const t = drag.tops, last = t.length - 1, top = clamp(t[drag.i] + y - drag.y, t[0], t[last]);
+  drag.to = t.reduce(function (b, v, k) { return Math.abs(v - top) < Math.abs(t[b] - top) ? k : b; }, 0);
   drag.rows.forEach(function (r, k) {
-    const d = k === drag.i ? clamp(drag.dy, -drag.i * drag.h, (drag.rows.length - 1 - drag.i) * drag.h)
-      : k > drag.i && k <= drag.to ? -drag.h : k < drag.i && k >= drag.to ? drag.h : 0;
+    const d = k === drag.i ? top - t[k] : k === drag.to ? t[drag.i] - t[k] : 0; // 重ねた相手が元の場所へ動いて見える
     r.style.transform = d ? 'translateY(' + d + 'px)' : '';
   });
 }
 function dragEnd(ok) {
   if (!drag) return;
   const d = drag;
-  drag = null;
-  if (ok && d.to === d.i && Math.abs(d.dy) > 12 && Date.now() - d.t < 300) d.to = clamp(d.i + (d.dy > 0 ? 1 : -1), 0, d.rows.length - 1); // 短く弾いたら1つ動かす
-  $('#rows').classList.remove('dragging');
+  drag = null; clearTimeout(d.timer);
+  if (!d.on) return;
+  quiet = Date.now() + 150;
+  $('#seats').classList.remove('dragging');
   d.rows.forEach(function (r) { r.style.transform = ''; r.classList.remove('held'); });
-  if (ok) moveSeat(d.i, d.to);
+  if (ok) swapSeat(d.i, d.to);
 }
 document.addEventListener('pointerdown', function (e) {
-  const g = e.target.closest('[data-grip]');
-  if (!g || drag || e.button) return;
-  const rows = Array.from(document.querySelectorAll('#rows .prow')), i = Number(g.dataset.grip);
-  drag = { id: e.pointerId, i: i, to: i, y: e.clientY, dy: 0, t: Date.now(), rows: rows, h: rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top };
-  g.setPointerCapture(e.pointerId);
-  $('#rows').classList.add('dragging'); rows[i].classList.add('held');
+  const b = e.target.closest('[data-seat]');
+  if (!b || drag || e.button) return;
+  drag = { id: e.pointerId, i: Number(b.dataset.seat), y: e.clientY, x: e.clientX, on: false, timer: setTimeout(function () { if (drag) dragStart(); }, 350) };
 });
-document.addEventListener('pointermove', function (e) { if (drag && e.pointerId === drag.id) dragTo(e.clientY); });
-document.addEventListener('pointerup', function (e) { if (drag && e.pointerId === drag.id) { dragTo(e.clientY); dragEnd(true); } });
+document.addEventListener('pointermove', function (e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (drag.on) dragTo(e.clientY);
+  else if (Math.abs(e.clientY - drag.y) > 10 || Math.abs(e.clientX - drag.x) > 10) dragEnd(false); // 長押しの前に動いたら、画面のスクロール
+});
+document.addEventListener('pointerup', function (e) { if (drag && e.pointerId === drag.id) { if (drag.on) dragTo(e.clientY); dragEnd(true); } });
 document.addEventListener('pointercancel', function (e) { if (drag && e.pointerId === drag.id) dragEnd(false); });
+$('#seats').addEventListener('touchmove', function (e) { if (drag && drag.on) e.preventDefault(); }, { passive: false }); // 動かしている間は画面を止める
+$('#seats').addEventListener('contextmenu', function (e) { if (e.target.closest('[data-seat]')) e.preventDefault(); });
+document.addEventListener('click', function (e) {
+  if (Date.now() < quiet && e.target.closest('#seats')) { quiet = 0; e.preventDefault(); e.stopPropagation(); }
+}, true);
 document.addEventListener('keydown', function (e) {
-  const g = e.target.closest && e.target.closest('[data-grip]');
-  if (!g || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  const b = e.target.closest && e.target.closest('[data-seat]');
+  if (!b || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
   e.preventDefault();
-  const i = Number(g.dataset.grip), to = i + (e.key === 'ArrowUp' ? -1 : 1);
-  if (moveSeat(i, to)) $('[data-grip="' + to + '"]').focus();
+  const i = Number(b.dataset.seat), to = i + (e.key === 'ArrowUp' ? -1 : 1);
+  if (swapSeat(i, to)) $('[data-seat="' + to + '"]').focus();
 });
+
+// 名前を選ぶ画面。S.pick が人数と同じなら、抜け番の追加
+function openPick(i) {
+  const ses = S.ses[S.players], names = allNames(ses), add = i >= names.length;
+  S.pick = i;
+  const list = (add ? [] : names).concat(S.roster.filter(function (r) { return names.indexOf(r) < 0; }));
+  $('#sheet').innerHTML = '<div class="sheet"><h3>' + (add ? '抜け番を追加' : i < ses.names.length ? SEATS[i] + '家の名前' : '抜け番の名前') + '</h3>' +
+    (list.length ? '<div class="chips">' + list.map(function (nm) {
+      const k = names.indexOf(nm);
+      return '<button type="button" class="chip" data-a="setNm" data-v="' + esc(nm) + '" aria-pressed="' + (k === i) + '">' + esc(nm) + (k >= 0 && k !== i ? '<small>' + seatOf(ses, k) + 'と入れ替え</small>' : '') + '</button>';
+    }).join('') + '</div>' : '') +
+    '<div class="addrow"><input id="picknew" maxlength="10" placeholder="新しい名前" autocomplete="off" aria-label="新しい名前"><button type="button" class="ghost" data-a="newNm" data-v="">' + (add ? '追加' : '決定') + '</button></div>' +
+    '<p class="note" id="pickmsg" role="alert"></p><button type="button" class="ghost" data-a="closePick" data-v="">閉じる</button></div>';
+  $('#sheet').showModal();
+}
 // 保存済みの半荘も新しい名前にできる変更だけを出す（すでに両方とも打っていたら別人）
 function openSubs() {
   const ses = S.ses[S.players], now = allNames(ses), played = function (nm) { return ses.games.some(function (g) { return g.names.indexOf(nm) >= 0; }); };
@@ -1698,7 +1743,7 @@ function renderSettle() {
   S.pending = null;
   let msg = '', isBad = false;
   if (bad) { msg = u1000 ? '千点単位の整数で入力してください（42 → 42,000点）' : '100点単位の数字で入力してください'; isBad = true; }
-  else if (blanks > 1) msg = blanks === n ? (u1000 ? '千点単位で入力（42 → 42,000点）。' : '') + '最後の1人は空欄で可' : 'あと' + (blanks - 1) + '人分を入力';
+  else if (blanks > 1) msg = blanks === seatsOf(n) ? (u1000 ? '千点単位で入力（42 → 42,000点）。' : '') + '最後の1人は空欄で可' : 'あと' + (blanks - 1) + '人分を入力';
   else {
     const pts = vals.map(function (v) { return v === null ? total - known : v; });
     const s = pts.reduce(function (a, b) { return a + b; }, 0);
@@ -1760,7 +1805,7 @@ function renderSettle() {
 }
 
 // ---- 知らせと「元に戻す」 ----
-const UNDOABLE = ['record', 'edPts', 'edel', 'edNames', 'archive', 'reset', 'cutAt', 'unmerge', 'mergeDo', 'subAll', 'hdel', 'ydel', 'ySave', 'rmName'];
+const UNDOABLE = ['record', 'edPts', 'edel', 'edNames', 'archive', 'reset', 'cutAt', 'unmerge', 'mergeDo', 'subAll', 'hdel', 'ydel', 'ySave', 'rmName', 'rmWait'];
 let undo = null, toastTimer = 0;
 function dataText() { return JSON.stringify([S.ses, S.archive, S.ylog, S.roster]); }
 function ptValues() { return Array.from(document.querySelectorAll('#rows .pt')).map(function (el) { return el.value; }); }
@@ -1782,6 +1827,25 @@ function runUndo() {
 
 // ---- 操作 ----
 const A = {
+  pickName: function (v) { openPick(Number(v)); },
+  closePick: function () { $('#sheet').close(); },
+  setNm: function (v) {
+    const ses = S.ses[S.players], names = allNames(ses);
+    if (S.pick < names.length) setName(S.pick, v);
+    else if (names.indexOf(v) < 0) putNames(ses, names.concat(v));
+    $('#sheet').close(); renderNames();
+  },
+  newNm: function () {
+    const v = $('#picknew').value.trim().slice(0, 10), names = allNames(S.ses[S.players]);
+    const msg = !v ? '名前を入力してください。' : S.pick >= names.length && names.indexOf(v) >= 0 ? 'その名前はもう入っています。' : S.pick >= names.length && (S.ses[S.players].wait || []).length >= 8 ? 'これ以上は追加できません。' : '';
+    if (msg) { $('#pickmsg').textContent = msg; return; }
+    addRoster(v); A.setNm(v);
+  },
+  rmWait: function (v) {
+    const ses = S.ses[S.players], names = allNames(ses);
+    S.histMsg = esc(names.splice(Number(v), 1)[0]) + 'を抜け番から外しました。';
+    putNames(ses, names); renderNames();
+  },
   goRule: function () { S.tab = 'config'; $('#d-cfg').open = true; },
   moreHist: function (v) { S.histN[v] += 20; },
   back: function () { S.tab = S.from; },
@@ -2019,10 +2083,10 @@ function render(focusKey) {
   const half = S.players === 3 && !!S.ses[3].out;
   $('#four').hidden = S.players !== 43 && !half;
   $('#four').innerHTML = seg('four', [['hand', '1局ごとに抜ける'], ['half', '半荘ごとに抜ける']], half ? 'half' : 'hand') + '<p class="note">' +
-    (half ? '打った3人で精算します。「抜」の名前を選び直すと、選んだ人と席が入れ替わります。成績は三麻に入ります。' : '局ごとに1人ずつ抜け、半荘が終わったら4人全員の持ち点で精算します。') + '</p>';
+    (half ? '打った3人で精算します。名前を長押しして「抜」の人と入れ替えると交代できます。成績は三麻に入ります。' : '局ごとに1人ずつ抜け、半荘が終わったら4人全員の持ち点で精算します。') + '</p>';
   const sub = S.tab === 'score' || S.tab === 'yakuman', parent = sub ? S.from : S.tab; // 点数計算と役満は、開いた画面の中の1ページ
   document.querySelectorAll('#tabs button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.v === parent); });
-  $('#seathint').hidden = S.opts.seatMoved;
+  $('#seathint').hidden = S.opts.seatSwap;
   $('#back').hidden = !sub;
   $('#back').textContent = '‹ ' + (S.from === 'history' ? '成績' : '対局') + 'に戻る';
   $('#appopts').innerHTML =
@@ -2075,13 +2139,7 @@ document.addEventListener('click', function (e) {
 });
 document.addEventListener('input', function (e) {
   const el = e.target, n = S.players;
-  if (el.classList.contains('nm')) {
-    if (el.tagName !== 'SELECT') return; // 新しい名前は確定（change）時に反映
-    const i = Number(el.dataset.i);
-    if (el.value === '__new__') { S.editName = i; renderNames(); $('#nmw' + i + ' input').focus(); return; }
-    setName(i, el.value);
-    hideToast();
-    renderNames();
+  if (el.id === 'picknew') { return;
   } else if (el.dataset.yf) { if (S.yf) S.yf[el.dataset.yf] = el.value; return;
   } else if (S.edit && (el.dataset.ep || el.dataset.ec || el.dataset.en || el.dataset.eby || el.dataset.es)) {
     const d = el.dataset, e2 = S.edit;
@@ -2116,16 +2174,6 @@ document.addEventListener('click', function (e) {
   el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-function commitName(el) {
-  const i = Number(el.dataset.i);
-  if (S.editName !== i) return;
-  S.editName = null;
-  const v = addRoster(el.value);
-  if (v) { setName(i, v); hideToast(); }
-  renderNames();
-  save();
-  renderSettle();
-}
 document.addEventListener('change', function (e) {
   const el = e.target;
   if (el.id === 'bkfile') {
@@ -2134,16 +2182,11 @@ document.addEventListener('change', function (e) {
     el.value = ''; // 同じファイルをもう一度選べるように
     return;
   }
-  if (el.tagName === 'INPUT' && el.classList.contains('nm')) commitName(el);
-});
-document.addEventListener('focusout', function (e) {
-  const el = e.target;
-  if (el.tagName === 'INPUT' && el.classList.contains('nm')) setTimeout(function () { if (el.isConnected) commitName(el); }, 0);
 });
 document.addEventListener('keydown', function (e) {
   if (e.key !== 'Enter' || e.isComposing) return;
   const el = e.target;
-  if (el.tagName === 'INPUT' && el.classList.contains('nm')) { e.preventDefault(); commitName(el); }
+  if (el.id === 'picknew') { e.preventDefault(); $('[data-a=newNm]').click(); }
   else if (el.id === 'newname') { e.preventDefault(); A.addName(); save(); renderSettle(); }
 });
 
