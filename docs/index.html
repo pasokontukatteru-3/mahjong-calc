@@ -190,8 +190,11 @@ table.stats th, table.stats td { padding-inline: 5px; }
 .qr svg { display: block; width: 100%; height: auto; }
 .qrurl { text-align: center; overflow-wrap: anywhere; user-select: all; }
 small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
-.hsum { display: block; margin-top: 4px; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.hsum .pts { margin-right: 8px; }
+.hsum { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 6px 4px; margin-top: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hp { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; line-height: 1.35; }
+.hn { font-size: 12px; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
+.hsum .pts { font-size: 16px; }
+.hy { font-size: 13px; }
 .up { min-height: 32px; padding: 2px 9px; font-size: 12px; color: var(--felt); border-color: var(--felt); white-space: nowrap; }
 .tobi { display: flex; flex-direction: column; gap: 8px; }
 .mergebox { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
@@ -706,9 +709,12 @@ const S = {
   cfg: { 4: defCfg(4), 3: defCfg(3), 43: defCfg(43) },
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
   roster: [], editName: null, archive: [],
-  opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true },
+  opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true, histRate: true },
   merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', histN: 10, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
+
+// かける数を入れずに保存した以前の対局にも、いまの設定の数を入れる（移行のとき一度だけ）
+function fillRate(list) { list.forEach(function (a) { if (!Number(a.rate)) a.rate = Number(S.cfg[matchMode(a)].rate) || 0; }); }
 
 (function load() {
   try {
@@ -734,6 +740,7 @@ const S = {
       syncCols(q);
     });
     if (Array.isArray(j.archive)) S.archive = j.archive.filter(function (a) { return a && Array.isArray(a.games) && Array.isArray(a.names); });
+    if (!(j.opts && j.opts.histRate)) fillRate(S.archive);
     if (Array.isArray(j.ylog)) S.ylog = j.ylog.map(cleanYlog).filter(Boolean);
     if (Array.isArray(j.roster)) S.roster = j.roster.filter(function (x) { return typeof x === 'string' && x; });
     else [4, 3].forEach(function (n) { // 以前の版で付けた名前を引き継ぐ
@@ -784,6 +791,7 @@ function importBackup(text) {
   if (!d || !Array.isArray(d.archive)) return bkMsg('このアプリのバックアップではないようです。何も変更していません。');
   const list = d.archive.map(cleanMatch);
   if (list.some(function (x) { return !x; })) return bkMsg('ファイルが壊れているようです。何も変更していません。');
+  if (!(d.opts && d.opts.histRate)) fillRate(list);
 
   const before = { ylog: S.ylog, archive: S.archive, roster: S.roster, ses: S.ses, cfg: S.cfg, rules: S.rules, opts: S.opts, players: S.players };
   const busy = function (s) { return s.games.length > 0 || s.chips.some(function (x) { return x !== 0; }); };
@@ -1370,7 +1378,10 @@ function renderHistory() {
       const chips = Array.isArray(a.chips) ? a.chips : new Array(a.names.length).fill(0);
       const t = sessionTable(a.names, a.games, chips, Number(a.rate) || 0, Number(a.chipPt) || 0, false);
       return '<details id="h' + a.id + '"><summary>' + dateStr(a.date) + '　' + MODE_NAME[matchMode(a)] + '・' + a.games.length + '半荘' +
-        '<span class="hsum">' + a.names.map(function (nm, i) { return esc(nm) + ' ' + ptCell(t.grand[i]); }).join('') + '</span></summary>' +
+        '<span class="hsum">' + a.names.map(function (nm, i) {
+          const y = Math.round(t.grand[i] * (Number(a.rate) || 0) / 10);
+          return '<span class="hp"><span class="hn">' + esc(nm) + '</span>' + ptCell(t.grand[i]) + (Number(a.rate) > 0 ? '<span class="hy' + (y < 0 ? ' neg' : '') + '">' + signed(y, '') + '</span>' : '') + '</span>';
+        }).join('') + '</span></summary>' +
         '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + editHTML(normMatch(a)) + '</div></details>';
     }).join('') + (shown.length > S.histN ? '<button type="button" class="ghost wide" data-a="moreHist" data-v="">さらに表示（残り' + (shown.length - S.histN) + '件）</button>' : '');
   }
