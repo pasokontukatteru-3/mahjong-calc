@@ -193,6 +193,10 @@ small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--mute
 .hsum { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 6px 4px; margin-top: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
 :root { --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#4a3aa7; --s8:#e34948; }
 @media (prefers-color-scheme: dark) { :root { --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9085e9; --s8:#e66767; } }
+.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tools button { min-height: 44px; }
+.back { justify-self: start; align-self: flex-start; border: 0; background: none; color: var(--felt); font-weight: 700; min-height: 44px; padding: 0 12px 0 0; }
+.back[hidden] { display: none; }
 .years { margin-bottom: 10px; }
 .th { margin: 18px 0 2px; font-size: 15px; }
 .tleg { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px 14px; margin: 6px 0; font-size: 14px; }
@@ -240,7 +244,13 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
     <div id="mode"></div>
   </header>
 
+  <button type="button" class="back" id="back" data-a="back" data-v="" hidden></button>
+
   <section id="tab-settle" class="stack">
+    <div class="tools" id="tools">
+      <button type="button" class="ghost" data-a="tab" data-v="score">点数計算</button>
+      <button type="button" class="ghost" data-a="tab" data-v="yakuman">役満の記録</button>
+    </div>
     <div class="stack">
       <h2>終了時の持ち点（起家から順に）</h2>
       <button type="button" class="rule" id="rulelink" data-a="goRule" data-v=""></button>
@@ -317,8 +327,6 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
   <nav class="tabs" id="tabs" aria-label="画面の切り替え">
     <button type="button" data-a="tab" data-v="settle">精算</button>
     <button type="button" data-a="tab" data-v="history">履歴</button>
-    <button type="button" data-a="tab" data-v="yakuman">役満</button>
-    <button type="button" data-a="tab" data-v="score">点数計算</button>
     <button type="button" data-a="tab" data-v="config">設定</button>
   </nav>
 </div>
@@ -729,7 +737,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true, histRate: true },
-  merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', statYear: 0, histN: {}, histEnter: true, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
+  merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', from: 'settle', statYear: 0, histN: {}, histEnter: true, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
 // かける数を入れずに保存した以前の対局にも、いまの設定の数を入れる（移行のとき一度だけ）
@@ -1490,6 +1498,7 @@ function renderHistory() {
   const root = $('#tab-history'), open = {}, cur = S.ses[S.players];
   root.querySelectorAll('details').forEach(function (d) { open[d.id] = d.open; });
   let html = cur.games.length ? '<p class="note">進行中の結果（' + cur.games.length + '半荘）は「精算」にあります。「麻雀を終了して履歴に移す」を押すと、ここに並びます。</p>' : '';
+  html += '<button type="button" class="ghost wide" data-a="tab" data-v="yakuman">役満の記録（' + S.ylog.length + '回）</button>';
   if (!S.archive.length) {
     html += '<p class="empty">保存した対局はまだありません。「精算」で半荘ごとに保存し、最後に「麻雀を終了して履歴に移す」を押すと、日付ごとにここへ残ります。</p>';
   } else {
@@ -1720,7 +1729,11 @@ function runUndo() {
 const A = {
   goRule: function () { S.tab = 'config'; $('#d-cfg').open = true; },
   moreHist: function (v) { S.histN[v] += 20; },
-  tab: function (v) { S.tab = v; if (v === 'history') S.histEnter = true; },
+  back: function () { S.tab = S.from; },
+  tab: function (v) {
+    if ((v === 'score' || v === 'yakuman') && (S.tab === 'settle' || S.tab === 'history')) S.from = S.tab;
+    S.tab = v; if (v === 'history') S.histEnter = true;
+  },
   subAll: function (from) {
     const x = openSubs().find(function (y) { return y.from === from; }), ses = S.ses[S.players];
     if (!x) return;
@@ -1930,7 +1943,6 @@ const A = {
   opt: function (v) {
     S.opts[v] = !S.opts[v];
     if (v === 'unit1000') buildSettle();
-    if (!S.opts.scoreTab && S.tab === 'score') S.tab = 'settle';
   },
   chip: function (v) {
     const p = v.split(':'), ch = S.ses[S.players].chips;
@@ -1953,14 +1965,12 @@ function render(focusKey) {
   $('#four').hidden = S.players !== 43 && !half;
   $('#four').innerHTML = seg('four', [['hand', '1局ごとに抜ける'], ['half', '半荘ごとに抜ける']], half ? 'half' : 'hand') + '<p class="note">' +
     (half ? '打った3人で精算します。「抜」の名前を選び直すと、選んだ人と席が入れ替わります。成績は三麻に入ります。' : '局ごとに1人ずつ抜け、半荘が終わったら4人全員の持ち点で精算します。') + '</p>';
-  if (!S.opts.scoreTab && S.tab === 'score') S.tab = 'settle';
-  document.querySelectorAll('#tabs button').forEach(function (b) {
-    b.setAttribute('aria-pressed', b.dataset.v === S.tab);
-    if (b.dataset.v === 'score') b.hidden = !S.opts.scoreTab;
-  });
+  const sub = S.tab === 'score' || S.tab === 'yakuman', parent = sub ? S.from : S.tab; // 点数計算と役満は、開いた画面の中の1ページ
+  document.querySelectorAll('#tabs button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.v === parent); });
+  $('#back').hidden = !sub;
+  $('#back').textContent = '‹ ' + (S.from === 'history' ? '履歴' : '精算') + 'に戻る';
   $('#appopts').innerHTML =
-    '<button type="button" class="chip" data-a="opt" data-v="unit1000" aria-pressed="' + S.opts.unit1000 + '">1,000点単位<small>100・500点棒なし</small></button>' +
-    '<button type="button" class="chip" data-a="opt" data-v="scoreTab" aria-pressed="' + S.opts.scoreTab + '">点数計算タブ<small>符・翻から和了点を出す</small></button>';
+    '<button type="button" class="chip" data-a="opt" data-v="unit1000" aria-pressed="' + S.opts.unit1000 + '">1,000点単位<small>100・500点棒なし</small></button>';
   $('#tab-score').hidden = S.tab !== 'score';
   $('#tab-settle').hidden = S.tab !== 'settle';
   $('#tab-history').hidden = S.tab !== 'history';
