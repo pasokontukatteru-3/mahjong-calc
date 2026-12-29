@@ -313,8 +313,8 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
 
   <div id="toast" role="status" hidden></div>
   <nav class="tabs" id="tabs" aria-label="画面の切り替え">
-    <button type="button" data-a="tab" data-v="settle">精算</button>
-    <button type="button" data-a="tab" data-v="history">履歴</button>
+    <button type="button" data-a="tab" data-v="settle">対局</button>
+    <button type="button" data-a="tab" data-v="history">成績</button>
     <button type="button" data-a="tab" data-v="config">設定</button>
   </nav>
 </div>
@@ -1340,7 +1340,7 @@ function statsHTML(sel) {
       return '<tr><td>' + esc(nm) + '<small class="raw">' + s.games + '半荘</small></td><td>' + ptCell(s.pt) + (anyRate ? '<small class="raw">' + signed(s.yen, '') + '</small>' : '') +
         '</td><td><b>' + (s.ranked ? (s.rankSum / s.ranked).toFixed(2) : '—') + '</b><small class="raw">' + s.ranks.join('-') + '</small></td></tr>';
     }).join('') + '</tbody></table></div>' + trendHTML(steps, order) +
-    '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同じ持ち点の順位は、記録したときのルールで数えます。' + (S.players === 3 ? '半荘ごとに抜ける4人3打ちも、ここに入ります。' : '') + 'ほかの遊び方の成績は右上で切り替えると見られます。' + skipNote + '</p></div></details>');
+    '<p class="note">成績に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同じ持ち点の順位は、記録したときのルールで数えます。' + (S.players === 3 ? '半荘ごとに抜ける4人3打ちも、ここに入ります。' : '') + 'ほかの遊び方の成績は右上で切り替えると見られます。' + skipNote + '</p></div></details>');
 }
 
 function newId() {
@@ -1391,7 +1391,7 @@ function editHTML(a) {
     if (id !== 'cur') {
       const del = S.arm === 'hdel' + id;
       h += '<div class="lbl">分ける・消す<div class="hbtns">' + cutHTML(a) +
-        '<button type="button" class="ghost' + (del ? ' armed' : '') + '" data-a="hdel" data-v="' + id + '">' + (del ? 'もう一度押すと消去' : 'この対局を履歴から消す') + '</button></div></div>';
+        '<button type="button" class="ghost' + (del ? ' armed' : '') + '" data-a="hdel" data-v="' + id + '">' + (del ? 'もう一度押すと消去' : 'この対局を成績から消す') + '</button></div></div>';
     }
   } else {
     const armed = S.arm === 'edel', people = [];
@@ -1485,10 +1485,10 @@ function cutHTML(a) {
 function renderHistory() {
   const root = $('#tab-history'), open = {}, cur = S.ses[S.players];
   root.querySelectorAll('details').forEach(function (d) { open[d.id] = d.open; });
-  let html = cur.games.length ? '<p class="note">進行中の結果（' + cur.games.length + '半荘）は「精算」にあります。「麻雀を終了して履歴に移す」を押すと、ここに並びます。</p>' : '';
+  let html = cur.games.length ? '<p class="note">進行中の結果（' + cur.games.length + '半荘）は「対局」にあります。「麻雀を終了して成績に移す」を押すと、ここに並びます。</p>' : '';
   html += '<button type="button" class="ghost wide" data-a="tab" data-v="yakuman">役満の記録（' + S.ylog.length + '回）</button>';
   if (!S.archive.length) {
-    html += '<p class="empty">保存した対局はまだありません。「精算」で半荘ごとに保存し、最後に「麻雀を終了して履歴に移す」を押すと、日付ごとにここへ残ります。</p>';
+    html += '<p class="empty">保存した対局はまだありません。「対局」で半荘ごとに保存し、最後に「麻雀を終了して成績に移す」を押すと、日付ごとにここへ残ります。</p>';
   } else {
     const sel = activeFilter();
     html += statsHTML(sel) || '<p class="note">' + MODE_NAME[S.players] + 'の対局はまだ保存されていません。</p>';
@@ -1688,7 +1688,7 @@ function renderSettle() {
   }).join('') + '</ol>';
   hist.innerHTML = totals + t.html + (S.edit && S.edit.id === 'cur' ? editHTML(editMatch()) : '') +
     '<p class="note">各マスの下段は終了時の持ち点です。半荘ごとに保存しているので、アプリを閉じても残ります。</p>' +
-    '<button type="button" class="ghost wide' + (armed ? ' armed' : '') + '" data-a="archive" data-v="">' + (armed ? 'もう一度押すと終了' : '麻雀を終了して履歴に移す') + '</button>';
+    '<button type="button" class="ghost wide' + (armed ? ' armed' : '') + '" data-a="archive" data-v="">' + (armed ? 'もう一度押すと終了' : '麻雀を終了して成績に移す') + '</button>';
   renderEdit();
 }
 
@@ -1802,7 +1802,7 @@ const A = {
     if (!ses.games.length && !ses.chips.some(function (x) { return x !== 0; })) return;
     if (S.arm !== 'archive') { S.arm = 'archive'; return; }
     S.arm = null; S.edit = null;
-    S.histMsg = (ses.games.length ? ses.games.length + '半荘を' : '') + '履歴に移しました。';
+    S.histMsg = (ses.games.length ? ses.games.length + '半荘を' : '') + '成績に移しました。';
     S.archive.push(tidy({
       id: newId(), date: (ses.games[0] && ses.games[0].t) || Date.now(), names: ses.cols.slice(), n: seatsOf(n), s3: n === 43 || undefined,
       games: ses.games, chips: ses.chips.slice(), rate: Number(c.rate) || 0, chipPt: Number(c.chipPt) || 0
@@ -1812,7 +1812,7 @@ const A = {
   hdel: function (v) {
     if (S.arm !== 'hdel' + v) { S.arm = 'hdel' + v; return; }
     S.archive = S.archive.filter(function (a) { return String(a.id) !== String(v); }); S.arm = null; S.edit = null; S.cut = null; if (S.merge) S.merge = [];
-    S.histMsg = '対局を履歴から消しました。';
+    S.histMsg = '対局を成績から消しました。';
   },
   edit: function (v) {
     S.merge = null; S.cut = null; S.edit = null;
@@ -1956,7 +1956,7 @@ function render(focusKey) {
   const sub = S.tab === 'score' || S.tab === 'yakuman', parent = sub ? S.from : S.tab; // 点数計算と役満は、開いた画面の中の1ページ
   document.querySelectorAll('#tabs button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.v === parent); });
   $('#back').hidden = !sub;
-  $('#back').textContent = '‹ ' + (S.from === 'history' ? '履歴' : '精算') + 'に戻る';
+  $('#back').textContent = '‹ ' + (S.from === 'history' ? '成績' : '対局') + 'に戻る';
   $('#appopts').innerHTML =
     '<button type="button" class="chip" data-a="opt" data-v="unit1000" aria-pressed="' + S.opts.unit1000 + '">1,000点単位<small>100・500点棒なし</small></button>';
   $('#tab-score').hidden = S.tab !== 'score';
