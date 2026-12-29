@@ -1187,6 +1187,11 @@ function editHTML(a) {
       }).join('') + '</div><datalist id="rosterlist">' + S.roster.map(function (r) { return '<option value="' + esc(r) + '">'; }).join('') + '</datalist>' +
       '<p class="note">名前を変えると、この対局の成績は新しい名前の通算に入ります。ほかの対局の名前は変わりません。</p><div id="edprev" class="tobi"></div>' +
       '<div class="grid2"><button type="button" class="ghost" data-a="edit" data-v="">閉じる</button><button type="button" class="primary" id="edsave" data-a="edNames" data-v="">名前とチップを保存</button></div>';
+    if (id !== 'cur') {
+      const del = S.arm === 'hdel' + id;
+      h += '<div class="lbl">分ける・消す<div class="hbtns">' + cutHTML(a) +
+        '<button type="button" class="ghost' + (del ? ' armed' : '') + '" data-a="hdel" data-v="' + id + '">' + (del ? 'もう一度押すと消去' : 'この対局を履歴から消す') + '</button></div></div>';
+    }
   } else {
     const armed = S.arm === 'edel', people = [];
     e.seats.concat(a.names, S.ses[matchN(a)].names, S.roster).forEach(function (x) { if (people.indexOf(x) < 0) people.push(x); });
@@ -1291,11 +1296,9 @@ function renderHistory() {
     }).reverse().map(function (a) {
       const chips = Array.isArray(a.chips) ? a.chips : new Array(a.names.length).fill(0);
       const t = sessionTable(a.names, a.games, chips, Number(a.rate) || 0, Number(a.chipPt) || 0, false);
-      const armed = S.arm === 'hdel' + a.id;
       return '<details id="h' + a.id + '"><summary>' + dateStr(a.date) + '　' + (matchN(a) === 4 ? '四麻' : '三麻') + '・' + a.games.length + '半荘' +
         '<span class="hsum">' + a.names.map(function (nm, i) { return esc(nm) + ' ' + ptCell(t.grand[i]); }).join('') + '</span></summary>' +
-        '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + '<div class="hbtns">' + editHTML(normMatch(a)) + cutHTML(normMatch(a)) + '</div>' +
-        '<div><button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="hdel" data-v="' + a.id + '">' + (armed ? 'もう一度押すと消去' : 'この対局を履歴から消す') + '</button></div></div></details>';
+        '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + editHTML(normMatch(a)) + '</div></details>';
     }).join('');
   }
   root.innerHTML = html;
@@ -1556,7 +1559,7 @@ const A = {
   },
   edGame: function (v) {
     const e = S.edit, a = editMatch();
-    e.msg = '';
+    e.msg = ''; S.cut = null;
     if (v === '') { closeGame(''); return; }
     const g = a.games[Number(v)], n = matchN(a);
     e.seats = gameNames(a, g).slice();
@@ -1610,17 +1613,17 @@ const A = {
     replaceMatches(S.merge, [m]);
     S.merge = null; S.openId = m.id; S.histMsg = l.length + '件の対局を1つにまとめました。';
   },
-  cutMode: function (v) { S.cut = v || null; S.merge = null; S.edit = null; },
+  cutMode: function (v) { S.cut = v || null; S.merge = null; },
   cutAt: function (v) {
     const p = v.split(':'), a = S.archive.find(function (x) { return String(x.id) === p[0]; });
     const r = splitMatch(normMatch(a), Number(p[1]), newId(), newId());
     replaceMatches([p[0]], r);
-    S.cut = null; S.openId = r[0].id; S.histMsg = '対局を2つに分けました。';
+    S.cut = null; S.edit = null; S.openId = r[0].id; S.histMsg = '対局を2つに分けました。';
   },
   unmerge: function (v) {
     const r = unmergeMatch(normMatch(S.archive.find(function (x) { return String(x.id) === v; })), newId);
     replaceMatches([v], r);
-    S.cut = null; S.openId = r[0].id; S.histMsg = 'まとめる前の' + r.length + '件に戻しました。';
+    S.cut = null; S.edit = null; S.openId = r[0].id; S.histMsg = 'まとめる前の' + r.length + '件に戻しました。';
   },
   yNew: function () { S.yf = { id: 0, n: S.players, types: [], name: '', how: '', dt: localDT(Date.now()), wind: '', kyoku: 0, seat: '', honba: 0, turn: 0, tiles: [], note: '' }; },
   yEdit: function (v) {
