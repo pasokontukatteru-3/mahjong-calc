@@ -68,6 +68,7 @@ html { scroll-padding-bottom: 130px; }
 .totals li { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; }
 .totals .nm2 { font-size: 13px; color: var(--panel-muted); max-width: 100%; overflow-wrap: anywhere; line-height: 1.3; }
 .totals .tp { font-family: var(--display); font-weight: 800; font-size: 21px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.totals .ty { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .cur { font-weight: 500; font-size: 13px; color: var(--muted); margin-left: 8px; overflow-wrap: anywhere; }
 .picks { gap: 6px; max-height: 55vh; overflow-y: auto; }
 #resetwrap { text-align: right; }
@@ -505,7 +506,7 @@ function mergeBlock(a, b) {
   const uniq = function (x) { return new Set(x).size === x.length; };
   if (matchMode(a) !== matchMode(b)) return MODE_NAME[matchMode(b)] + 'なので不可';
   if (!uniq(a.names) || !uniq(b.names)) return '同じ名前がある';
-  if (a.rate !== b.rate) return '1ptの金額が違う';
+  if (a.rate !== b.rate) return '累計にかける数が違う';
   if (a.chipPt !== b.chipPt && hasChip(a) && hasChip(b)) return 'チップのptが違う';
   return '';
 }
@@ -676,10 +677,10 @@ function cleanYlog(y) { // 端末の保存内容とバックアップの両方�
 // 初期値は Mリーグ公式ルール基準（三麻の精算だけは一般的な値）
 function mRules() { return { kiriage: true, kazoe: false, wYakuman: false, renpu4: false }; }
 function defCfg(n) {
-  if (n === 43) return { start: 35000, ret: 40000, uma: [0, 0, 0, 0], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 };
+  if (n === 43) return { start: 35000, ret: 40000, uma: [0, 0, 0, 0], round: 'none', tie: 'seat', rate: 50, chipPt: 2, tobi: 0 };
   return n === 4
-    ? { start: 25000, ret: 30000, uma: [30, 10, -10, -30], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 }
-    : { start: 35000, ret: 40000, uma: [20, 0, -20], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 };
+    ? { start: 25000, ret: 30000, uma: [30, 10, -10, -30], round: 'none', tie: 'seat', rate: 50, chipPt: 2, tobi: 0 }
+    : { start: 35000, ret: 40000, uma: [20, 0, -20], round: 'none', tie: 'seat', rate: 50, chipPt: 2, tobi: 0 };
 }
 const FUS = [20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 110];
 const SEATS = '東南西北';
@@ -693,7 +694,7 @@ const S = {
   cfg: { 4: defCfg(4), 3: defCfg(3), 43: defCfg(43) },
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
   roster: [], editName: null, archive: [],
-  opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true },
+  opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true, rate50: true },
   merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', histN: 10, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
@@ -710,6 +711,7 @@ const S = {
     Object.assign(S.opts, j.opts || {});
     MODES.forEach(function (n) {
       if (j.cfg && j.cfg[n]) Object.assign(S.cfg[n], j.cfg[n]);
+      if (!(j.opts && j.opts.rate50) && !Number(S.cfg[n].rate)) S.cfg[n].rate = 50; // 累計×50 を出すようにした版への切り替え（一度だけ）
       if (!(j.opts && j.opts.tieSeat)) S.cfg[n].tie = 'seat'; // 以前の版の初期値（順位点を分ける）を一度だけ起家優先に変える
       if (!Array.isArray(S.cfg[n].uma) || S.cfg[n].uma.length !== seatsOf(n)) S.cfg[n].uma = defCfg(n).uma;
       const s = j.ses && j.ses[n];
@@ -821,7 +823,7 @@ function importBackup(text) {
     MODES.forEach(function (n) {
       const c = d.cfg && d.cfg[n], o = Object.assign({}, S.cfg[n]);
       if (!c) return;
-      ['start', 'ret', 'rate', 'chipPt'].forEach(function (k) { if (Number.isFinite(c[k])) o[k] = c[k]; });
+      ['start', 'ret', 'rate', 'chipPt'].forEach(function (k) { if (Number.isFinite(c[k]) && !(k === 'rate' && !c[k] && !(d.opts && d.opts.rate50))) o[k] = c[k]; });
       if ([0, 5, 10, 15, 20, 30].indexOf(c.tobi) >= 0) o.tobi = c.tobi;
       if (isNums(c.uma, seatsOf(n))) o.uma = c.uma.slice();
       if (['none', 'half', '5-6', '4-5', 'up', 'down'].indexOf(c.round) >= 0) o.round = c.round;
@@ -1018,7 +1020,7 @@ function buildSettle() {
       [['seat', '起家に近い人が上位'], ['split', '順位点を分ける']].map(function (o) {
         return '<option value="' + o[0] + '"' + (c.tie === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label></div>' +
-      '<div class="grid2"><label>1ptあたりの金額（0で非表示）<input id="c' + n + '_rate" data-c="rate" type="number" min="0" step="10" value="' + c.rate + '"></label>' +
+      '<div class="grid2"><label>累計にかける数（0で非表示）<input id="c' + n + '_rate" data-c="rate" type="number" min="0" step="10" value="' + c.rate + '"></label>' +
       '<label>飛び賞（1人につき）<select id="c' + n + '_tobi" data-c="tobi">' + [0, 5, 10, 15, 20, 30].map(function (v) {
         return '<option value="' + v + '"' + (Number(c.tobi) === v ? ' selected' : '') + '>' + (v ? v + 'pt' : 'なし') + '</option>';
       }).join('') + '</select></label></div>' +
@@ -1521,7 +1523,7 @@ function renderSettle() {
   const armed = S.arm === 'archive';
   const rk = ses.cols.map(function (nm, i) { return i; }).sort(function (x, y) { return t.grand[y] - t.grand[x]; });
   const totals = '<ol class="totals" aria-label="いまの合計">' + rk.map(function (i) {
-    return '<li><span class="nm2">' + esc(ses.cols[i]) + '</span><span class="tp">' + fmtPt(t.grand[i]) + '</span></li>';
+    return '<li><span class="nm2">' + esc(ses.cols[i]) + '</span><span class="tp">' + fmtPt(t.grand[i]) + '</span>' + (Number(c.rate) > 0 ? '<span class="ty">' + signed(Math.round(t.grand[i] * c.rate / 10), '') + '</span>' : '') + '</li>';
   }).join('') + '</ol>';
   hist.innerHTML = totals + t.html + (S.edit && S.edit.id === 'cur' ? editHTML(editMatch()) : '') +
     '<p class="note">各マスの下段は終了時の持ち点です。半荘ごとに保存しているので、アプリを閉じても残ります。</p>' +
