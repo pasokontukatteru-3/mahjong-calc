@@ -148,6 +148,9 @@ small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--mute
 .hsum .pts { margin-right: 8px; }
 .up { min-height: 32px; padding: 2px 9px; font-size: 12px; color: var(--felt); border-color: var(--felt); white-space: nowrap; }
 .tobi { display: flex; flex-direction: column; gap: 8px; }
+.mergebox { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pick { text-align: left; width: 100%; padding: 8px 12px; }
+.pick small { display: block; margin-left: 0; overflow-wrap: anywhere; }
 .wide { width: 100%; min-height: 42px; }
 .empty { border: 1px dashed var(--line); border-radius: var(--r); padding: 16px; color: var(--muted); font-size: 13px; text-align: center; margin: 0; }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -383,14 +386,108 @@ function cleanGames(a, n) {
   }
   return out;
 }
+// ---- 保存した対局をまとめる・分ける ----
+// parts は保存したときの単位 [{id, date, n: 半荘数, chips}]。チップは対局の最後に精算するので、単位の最後の半荘に付ける
+function partsOf(a) {
+  return a.parts || [{ id: a.id, date: a.date, n: a.games.length, chips: a.chips.slice() }];
+}
+function fromParts(a, id, games, parts) {
+  const chips = a.names.map(function (_, i) { return parts.reduce(function (s, p) { return s + p.chips[i]; }, 0); });
+  const o = { id: id, date: (games[0] && games[0].t) || parts[0].date, names: a.names.slice(), games: games, chips: chips, rate: a.rate, chipPt: a.chipPt };
+  if (parts.length > 1) o.parts = parts;
+  return o;
+}
+function hasChip(a) { return a.chips.some(function (x) { return x !== 0; }); }
+// まとめられない理由。まとめられるなら ''
+function mergeBlock(a, b) {
+  const uniq = function (x) { return new Set(x).size === x.length; };
+  if (a.names.length !== b.names.length || !uniq(a.names) || !uniq(b.names) ||
+    !a.names.every(function (nm) { return b.names.indexOf(nm) >= 0; })) return 'メンバーが違う';
+  if (a.rate !== b.rate) return '1ptの金額が違う';
+  if (a.chipPt !== b.chipPt && hasChip(a) && hasChip(b)) return 'チップのptが違う';
+  return '';
+}
+// 席順が違っても名前でそろえる
+function reseat(a, names) {
+  const from = names.map(function (nm) { return a.names.indexOf(nm); }); // 新しい席 → 元の席
+  const to = a.names.map(function (nm) { return names.indexOf(nm); });
+  const mv = function (arr) { return from.map(function (i) { return arr[i]; }); };
+  return Object.assign({}, a, {
+    names: names.slice(), chips: mv(a.chips),
+    parts: partsOf(a).map(function (p) { return Object.assign({}, p, { chips: mv(p.chips) }); }),
+    games: a.games.map(function (g) {
+      const o = Object.assign({}, g, { res: mv(g.res) });
+      if (g.pts) o.pts = mv(g.pts);
+      if (g.rank) o.rank = mv(g.rank);
+      if (g.order) o.order = g.order.map(function (i) { return to[i]; });
+      if (g.by) o.by = mv(g.by).map(function (i) { return i == null ? null : to[i]; });
+      return o;
+    })
+  });
+}
+function mergeMatches(list, id) {
+  const l = list.slice().sort(function (a, b) { return a.date - b.date || a.id - b.id; });
+  const base = Object.assign({}, l[0], { chipPt: (l.find(hasChip) || l[0]).chipPt });
+  const r = l.map(function (a) { return reseat(a, base.names); });
+  return fromParts(base, id, [].concat.apply([], r.map(function (a) { return a.games; })), [].concat.apply([], r.map(function (a) { return a.parts; })));
+}
+// k 半荘目のあとで 2 つに分ける
+function splitMatch(a, k, id1, id2) {
+  const left = [], right = [];
+  let at = 0;
+  partsOf(a).forEach(function (p) {
+    if (at + p.n <= k) left.push(p);
+    else if (at >= k) right.push(p);
+    else {
+      left.push(Object.assign({}, p, { n: k - at, chips: p.chips.map(function () { return 0; }) }));
+      right.push(Object.assign({}, p, { n: at + p.n - k }));
+    }
+    at += p.n;
+  });
+  return [fromParts(a, id1, a.games.slice(0, k), left), fromParts(a, id2, a.games.slice(k), right)];
+}
+function unmergeMatch(a, nextId) {
+  let at = 0;
+  return partsOf(a).map(function (p) { const g = a.games.slice(at, at + p.n); at += p.n; return fromParts(a, nextId(), g, [p]); });
+}
+// 読み込む対局のうち、まとめたり分けたりしてすでに端末にある半荘を除く。残らなければ null
+function gameKey(g) { return g.t ? g.t + '|' + g.res.slice().sort().join() : ''; }
+function dropKnown(a, games, partIds) {
+  const keepG = [], keepP = [];
+  let at = 0;
+  partsOf(a).forEach(function (p) {
+    const g = a.games.slice(at, at + p.n); at += p.n;
+    const rest = g.filter(function (x) { return !games[gameKey(x)]; });
+    if (g.length ? !rest.length : partIds[p.id]) return;
+    keepG.push.apply(keepG, rest);
+    const last = !g.length || rest.indexOf(g[g.length - 1]) >= 0;
+    keepP.push(Object.assign({}, p, { n: rest.length, chips: last ? p.chips : p.chips.map(function () { return 0; }) }));
+  });
+  return keepP.length ? fromParts(a, a.id, keepG, keepP) : null;
+}
+function cleanParts(parts, a) {
+  const n = a.names.length;
+  if (!Array.isArray(parts) || parts.length < 2) return null;
+  const out = [];
+  for (const p of parts) {
+    if (!p || !Number.isFinite(p.id) || !Number.isFinite(p.date) || !Number.isInteger(p.n) || p.n < 0 || !isNums(p.chips, n)) return null;
+    out.push({ id: p.id, date: p.date, n: p.n, chips: p.chips.slice() });
+  }
+  const sum = function (f) { return out.reduce(function (s, p) { return s + f(p); }, 0); };
+  if (sum(function (p) { return p.n; }) !== a.games.length) return null;
+  return a.chips.every(function (c, i) { return sum(function (p) { return p.chips[i]; }) === c; }) ? out : null;
+}
 function cleanMatch(a) {
   const names = a && cleanNames(a.names), games = names && cleanGames(a.games, names.length);
   if (!games || !Number.isFinite(a.id) || !Number.isFinite(a.date)) return null;
-  return {
+  const o = {
     id: a.id, date: a.date, names: names, games: games,
     chips: isNums(a.chips, names.length) ? a.chips.slice() : new Array(names.length).fill(0),
     rate: Number(a.rate) || 0, chipPt: Number(a.chipPt) || 0
   };
+  const parts = cleanParts(a.parts, o);
+  if (parts) o.parts = parts;
+  return o;
 }
 </script>
 
@@ -438,7 +535,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false },
-  arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
+  merge: null, cut: null, openId: null, histMsg: '', arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
 (function load() {
@@ -514,7 +611,18 @@ function importBackup(text) {
   const fresh = !S.archive.length && !busy(S.ses[3]) && !busy(S.ses[4]); // 記録のない端末なら設定も戻す
   const ids = {};
   S.archive.forEach(function (a) { ids[a.id] = true; });
-  const add = list.filter(function (a) { if (ids[a.id]) return false; ids[a.id] = true; return true; });
+  const games = {}, partIds = {}, add = [];
+  const know = function (a) {
+    a.games.forEach(function (g) { if (g.t) games[gameKey(g)] = true; });
+    partsOf(a).forEach(function (p) { if (!p.n) partIds[p.id] = true; });
+  };
+  S.archive.forEach(know);
+  list.forEach(function (a) {
+    if (ids[a.id]) return;
+    a = dropKnown(a, games, partIds);
+    if (!a) return;
+    ids[a.id] = true; know(a); add.push(a);
+  });
   S.archive = S.archive.concat(add).sort(function (a, b) { return a.date - b.date || a.id - b.id; });
   S.roster = S.roster.slice();
   (Array.isArray(d.roster) ? d.roster : []).forEach(function (x) { if (typeof x === 'string') addRoster(x); });
@@ -880,6 +988,42 @@ function statsHTML(sel) {
     '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同点は同じ順位として数えます。' + (n === 4 ? '三麻' : '四麻') + 'の成績は右上で切り替えると見られます。</p></div></details>');
 }
 
+function newId() {
+  let id = Date.now();
+  while (S.archive.some(function (a) { return a.id === id; }) || id <= (newId.last || 0)) id++;
+  return (newId.last = id);
+}
+function normMatch(a) { // 以前の版の記録にも同じ形を持たせる
+  return Object.assign({}, a, { chips: Array.isArray(a.chips) ? a.chips : new Array(a.names.length).fill(0), rate: Number(a.rate) || 0, chipPt: Number(a.chipPt) || 0 });
+}
+function replaceMatches(ids, add) {
+  S.archive = S.archive.filter(function (a) { return ids.indexOf(String(a.id)) < 0; }).concat(add)
+    .sort(function (a, b) { return a.date - b.date || a.id - b.id; });
+}
+function mergeHTML() {
+  if (!S.merge) return S.archive.length > 1 ? '<div><button type="button" class="ghost" data-a="mergeMode" data-v="1">対局をまとめる</button></div>' : '';
+  const picked = S.archive.filter(function (a) { return S.merge.indexOf(String(a.id)) >= 0; }).map(normMatch);
+  return '<div class="mergebox"><h2>まとめる対局を選ぶ</h2><div class="stack" style="gap:6px">' +
+    S.archive.slice().reverse().map(normMatch).map(function (a) {
+      const on = S.merge.indexOf(String(a.id)) >= 0;
+      const why = on ? '' : picked.reduce(function (w, p) { return w || mergeBlock(p, a); }, '');
+      return '<button type="button" class="chip pick" data-a="mergePick" data-v="' + a.id + '" aria-pressed="' + on + '"' + (why ? ' disabled' : '') + '>' +
+        dateStr(a.date) + ' ' + hm(a.date) + '〜　' + a.games.length + '半荘<small>' + a.names.map(esc).join('・') + (why ? '（' + why + '）' : '') + '</small></button>';
+    }).join('') + '</div>' +
+    '<p class="note">同じメンバーの対局をまとめられます。席順が違っても名前でそろえます。あとで元に戻せます。</p>' +
+    '<div class="grid2"><button type="button" class="ghost" data-a="mergeMode" data-v="">やめる</button>' +
+    '<button type="button" class="primary" data-a="mergeDo" data-v=""' + (picked.length > 1 ? '' : ' disabled') + '>' + (picked.length > 1 ? picked.length + '件をまとめる' : 'まとめる') + '</button></div></div>';
+}
+function cutHTML(a) {
+  const n = a.games.length, id = String(a.id);
+  if (S.cut !== id) return a.parts || n > 1 ? '<button type="button" class="ghost" data-a="cutMode" data-v="' + id + '">この対局を分ける</button>' : '';
+  let h = '<div class="mergebox"><h2>どこで分けますか</h2><div class="chips">';
+  if (a.parts) h += '<button type="button" class="chip" data-a="unmerge" data-v="' + id + '">まとめる前に戻す<small>' + a.parts.length + '件</small></button>';
+  for (let k = 1; k < n; k++) h += '<button type="button" class="chip" data-a="cutAt" data-v="' + id + ':' + k + '">' + k + '半荘目のあと</button>';
+  return h + '</div>' + (hasChip(a) ? '<p class="note">チップは、保存したときの最後の半荘があるほうに付きます。</p>' : '') +
+    '<div><button type="button" class="ghost" data-a="cutMode" data-v="">やめる</button></div></div>';
+}
+
 function renderHistory() {
   const root = $('#tab-history'), open = {}, cur = S.ses[S.players];
   root.querySelectorAll('details').forEach(function (d) { open[d.id] = d.open; });
@@ -889,6 +1033,7 @@ function renderHistory() {
   } else {
     const sel = activeFilter();
     html += statsHTML(sel) || '<p class="note">' + (S.players === 4 ? '四麻' : '三麻') + 'の対局はまだ保存されていません。</p>';
+    html += (S.histMsg ? '<p class="note" role="status">' + S.histMsg + '</p>' : '') + mergeHTML();
     html += S.archive.filter(function (a) { // 絞り込み中は一覧も同じ条件にする
       return !sel.length || (a.names.length === S.players && matchMembers(a.names, sel));
     }).reverse().map(function (a) {
@@ -897,12 +1042,13 @@ function renderHistory() {
       const armed = S.arm === 'hdel' + a.id;
       return '<details id="h' + a.id + '"><summary>' + dateStr(a.date) + '　' + (a.names.length === 4 ? '四麻' : '三麻') + '・' + a.games.length + '半荘' +
         '<span class="hsum">' + a.names.map(function (nm, i) { return esc(nm) + ' ' + ptCell(t.grand[i]); }).join('') + '</span></summary>' +
-        '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' +
+        '<div class="body">' + t.html + '<p class="note">各マスの下段は終了時の持ち点、左の時刻は記録した時刻です。</p>' + cutHTML(normMatch(a)) +
         '<div><button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="hdel" data-v="' + a.id + '">' + (armed ? 'もう一度押すと消去' : 'この対局を履歴から消す') + '</button></div></div></details>';
     }).join('');
   }
   root.innerHTML = html;
   const newest = S.archive.length ? 'h' + S.archive[S.archive.length - 1].id : '';
+  if (S.openId) { open['h' + S.openId] = true; S.openId = null; }
   root.querySelectorAll('details').forEach(function (d) { if (d.id in open ? open[d.id] : (d.id === newest || d.id === 'd-stats')) d.open = true; });
 }
 
@@ -1049,7 +1195,7 @@ const A = {
     const n = S.players, ses = S.ses[n], c = S.cfg[n];
     if (!ses.games.length && !ses.chips.some(function (x) { return x !== 0; })) return;
     S.archive.push({
-      id: Date.now(), date: (ses.games[0] && ses.games[0].t) || Date.now(), names: ses.names.slice(),
+      id: newId(), date: (ses.games[0] && ses.games[0].t) || Date.now(), names: ses.names.slice(),
       games: ses.games, chips: ses.chips.slice(), rate: Number(c.rate) || 0, chipPt: Number(c.chipPt) || 0
     });
     ses.games = []; ses.chips = new Array(n).fill(0); S.tab = 'history';
@@ -1057,6 +1203,30 @@ const A = {
   hdel: function (v) {
     if (S.arm !== 'hdel' + v) { S.arm = 'hdel' + v; return; }
     S.archive = S.archive.filter(function (a) { return String(a.id) !== String(v); }); S.arm = null;
+  },
+  mergeMode: function (v) { S.merge = v ? [] : null; S.cut = null; },
+  mergePick: function (v) {
+    const i = S.merge.indexOf(v);
+    if (i >= 0) S.merge.splice(i, 1); else S.merge.push(v);
+  },
+  mergeDo: function () {
+    const l = S.archive.filter(function (a) { return S.merge.indexOf(String(a.id)) >= 0; }).map(normMatch);
+    if (l.length < 2 || l.some(function (a) { return l.some(function (b) { return a !== b && mergeBlock(a, b); }); })) return;
+    const m = mergeMatches(l, newId());
+    replaceMatches(S.merge, [m]);
+    S.merge = null; S.openId = m.id; S.histMsg = l.length + '件の対局を1つにまとめました。';
+  },
+  cutMode: function (v) { S.cut = v || null; S.merge = null; },
+  cutAt: function (v) {
+    const p = v.split(':'), a = S.archive.find(function (x) { return String(x.id) === p[0]; });
+    const r = splitMatch(normMatch(a), Number(p[1]), newId(), newId());
+    replaceMatches([p[0]], r);
+    S.cut = null; S.openId = r[0].id; S.histMsg = '対局を2つに分けました。';
+  },
+  unmerge: function (v) {
+    const r = unmergeMatch(normMatch(S.archive.find(function (x) { return String(x.id) === v; })), newId);
+    replaceMatches([v], r);
+    S.cut = null; S.openId = r[0].id; S.histMsg = 'まとめる前の' + r.length + '件に戻しました。';
   },
   opt: function (v) {
     S.opts[v] = !S.opts[v];
@@ -1106,6 +1276,8 @@ document.addEventListener('click', function (e) {
   if (!b || b.disabled) return;
   const a = b.dataset.a, v = b.dataset.v;
   if (a !== 'del' && a !== 'reset' && a !== 'hdel') S.arm = null;
+  S.histMsg = '';
+  if (a === 'tab') { S.merge = null; S.cut = null; }
   A[a](v);
   save();
   render(a + '|' + v);
