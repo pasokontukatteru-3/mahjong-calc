@@ -622,10 +622,9 @@ const HONORS = ['', '東', '南', '西', '北', '白', '發', '中'];
 const TILES = [];
 ['m', 'p', 's'].forEach(function (k) { for (let i = 1; i <= 9; i++) TILES.push(k + i); });
 for (let i = 1; i <= 7; i++) TILES.push('z' + i);
-function cleanYlog(y) { // 端末の保存内容とバックアップの両方に使う。必須の項目がなければ null
-  if (!y || !Number.isFinite(y.id) || !Number.isFinite(y.t) || typeof y.name !== 'string' || !y.name || !Array.isArray(y.types)) return null;
+function cleanYlog(y) { // 端末の保存内容とバックアップの両方に使う。種類や名前は未入力でもよい
+  if (!y || !Number.isFinite(y.id) || !Number.isFinite(y.t) || typeof y.name !== 'string' || !Array.isArray(y.types)) return null;
   const types = y.types.filter(function (x) { return Object.prototype.hasOwnProperty.call(YNAME, x); });
-  if (!types.length) return null;
   const int = function (v, hi) { return Number.isInteger(v) && v >= 0 && v <= hi ? v : 0; };
   const str = function (v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; };
   return {
@@ -1338,15 +1337,15 @@ function yakumanForm() {
   };
   const cnt = {};
   f.tiles.forEach(function (c) { cnt[c] = (cnt[c] || 0) + 1; });
-  return '<div class="mergebox"><h2>' + (f.id ? '役満の記録を直す' : '役満を記録') + '</h2>' +
+  return '<div class="mergebox"><h2>' + (f.id ? '役満の記録を編集' : '役満を記録') + '</h2><p class="note">分かるところだけで保存できます。あとから編集で足せます。</p>' +
     '<div class="lbl">役満（複数選べます）<div class="chips">' + Object.keys(YNAME).map(function (id) {
       return '<button type="button" class="chip" data-a="yType" data-v="' + id + '" aria-pressed="' + (f.types.indexOf(id) >= 0) + '">' + YNAME[id] + '</button>';
     }).join('') + '</div></div>' +
-    '<div class="grid2"><label>和了った人<select data-yf="name">' + opt('', '選んでください', f.name) + names.map(function (x) { return opt(x, x, f.name); }).join('') + '</select></label>' +
+    '<div class="grid2"><label>和了った人<select data-yf="name">' + opt('', '未入力', f.name) + names.map(function (x) { return opt(x, x, f.name); }).join('') + '</select></label>' +
       '<label>和了り方<select data-yf="how">' + opt('', '未入力', f.how) + opt('t', 'ツモ', f.how) + names.map(function (x) { return opt('r:' + x, x + 'からロン', f.how); }).join('') + '</select></label></div>' +
     '<label>日時<input type="datetime-local" data-yf="dt" value="' + esc(f.dt) + '"></label>' +
     '<div class="lbl">局面' + pick('wind', [['東', '東場'], ['南', '南場'], ['西', '西場'], ['北', '北場']], f.wind) +
-      pick('kyoku', [1, 2, 3, 4].slice(0, f.n).map(function (x) { return [String(x), x + '局']; }), f.kyoku) + pick('seat', [['親', '親'], ['子', '子']], f.seat) + '</div>' +
+      pick('kyoku', [1, 2, 3, 4].map(function (x) { return [String(x), x + '局']; }), f.kyoku) + pick('seat', [['親', '親'], ['子', '子']], f.seat) + '</div>' +
     '<div class="grid2"><div class="lbl">本場' + stepper('yHonba', f.honba + '本場', f.honba > 0, f.honba < 20) + '</div>' +
       '<div class="lbl">巡目' + stepper('yTurn', f.turn ? f.turn + '巡目' : '未入力', f.turn > 0, f.turn < 30) + '</div></div>' +
     '<div class="lbl">手牌（' + f.tiles.length + '枚）' + (f.tiles.length ? handHTML(f.tiles, true) : '') +
@@ -1355,25 +1354,24 @@ function yakumanForm() {
     (f.tiles.length ? '<div><button type="button" class="ghost" data-a="yClear" data-v="">手牌をすべて消す</button></div>' : '') +
     '<label>メモ（鳴き・待ち・点数状況など）<textarea data-yf="note" maxlength="300">' + esc(f.note) + '</textarea></label>' +
     (f.err ? '<p class="warn" role="alert">' + f.err + '</p>' : '') +
-    '<div class="grid2"><button type="button" class="ghost" data-a="yClose" data-v="">やめる</button><button type="button" class="primary" data-a="ySave" data-v="">保存</button></div></div>';
+    '<div class="grid2"><button type="button" class="ghost" data-a="yClose" data-v="">やめる</button><button type="button" class="primary" data-a="ySave" data-v="">保存</button></div>' +
+    (f.id ? '<div><button type="button" class="ghost' + (S.arm === 'ydel' + f.id ? ' armed' : '') + '" data-a="ydel" data-v="' + f.id + '">' + (S.arm === 'ydel' + f.id ? 'もう一度押すと消去' : 'この記録を消す') + '</button></div>' : '') + '</div>';
 }
 function renderYakuman() {
   const root = $('#tab-yakuman'), list = S.ylog.slice().sort(function (a, b) { return b.t - a.t || b.id - a.id; }), cnt = {};
-  list.forEach(function (y) { cnt[y.name] = (cnt[y.name] || 0) + 1; });
+  list.forEach(function (y) { if (y.name) cnt[y.name] = (cnt[y.name] || 0) + 1; });
   let h = S.yMsg ? '<p class="note" role="status">' + S.yMsg + '</p>' : '';
   h += S.yf ? yakumanForm() : '<button type="button" class="primary" data-a="yNew" data-v="">役満を記録する</button>';
   if (!list.length) h += S.yf ? '' : '<p class="empty">まだ記録がありません。役満が出たら、日時・局面・手牌を残せます。</p>';
   else h += '<h2>これまでの役満（' + list.length + '回）</h2><p class="note">' + Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; }).map(function (x) { return esc(x) + ' ' + cnt[x] + '回'; }).join('　') + '</p>';
   h += list.map(function (y) {
-    const armed = S.arm === 'ydel' + y.id;
     const place = (y.wind ? y.wind + (y.kyoku ? '' : '場') : '') + (y.kyoku ? y.kyoku + '局' : '');
     const info = [y.n === 4 ? '四麻' : '三麻', place, y.honba ? y.honba + '本場' : '', y.seat, y.turn ? y.turn + '巡目' : ''].filter(Boolean).join('・');
-    return '<article class="ycard"><h3>' + y.types.map(function (x) { return YNAME[x]; }).join('・') + '</h3>' +
-      '<p><b>' + esc(y.name) + '</b>' + (y.how ? '　' + (y.how === 't' ? 'ツモ' : esc(y.how.slice(2)) + 'からロン') : '') + '</p>' +
+    return '<article class="ycard"><h3>' + (y.types.map(function (x) { return YNAME[x]; }).join('・') || '役満（種類は未入力）') + '</h3>' +
+      '<p>' + (y.name ? '<b>' + esc(y.name) + '</b>' : '<span class="unit">和了った人は未入力</span>') + (y.how ? '　' + (y.how === 't' ? 'ツモ' : esc(y.how.slice(2)) + 'からロン') : '') + '</p>' +
       '<p class="note">' + dateStr(y.t) + ' ' + hm(y.t) + '<br>' + info + '</p>' + (y.tiles.length ? handHTML(y.tiles) : '') +
       (y.note ? '<p class="memo">' + esc(y.note) + '</p>' : '') +
-      '<div class="hbtns"><button type="button" class="ghost" data-a="yEdit" data-v="' + y.id + '">直す</button>' +
-      '<button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="ydel" data-v="' + y.id + '">' + (armed ? 'もう一度押すと消去' : '消す') + '</button></div></article>';
+      '<div class="hbtns"><button type="button" class="ghost" data-a="yEdit" data-v="' + y.id + '">編集</button></div></article>';
   }).join('');
   root.innerHTML = h;
 }
@@ -1647,9 +1645,8 @@ const A = {
   yRm: function (v) { S.yf.tiles.splice(Number(v), 1); },
   yClear: function () { S.yf.tiles = []; },
   ySave: function () {
-    const f = S.yf, same = f.id && localDT(f.t) === f.dt, t = same ? f.t : new Date(f.dt).getTime(); // 日時を触っていなければ秒まで残す
-    f.err = !f.types.length ? '役満の種類を選んでください' : !f.name ? '和了った人を選んでください' : !isFinite(t) ? '日時を入力してください' :
-      f.how === 'r:' + f.name ? '和了った人と放銃した人が同じです' : '';
+    const f = S.yf, same = f.id && localDT(f.t) === f.dt, t = same ? f.t : f.dt ? new Date(f.dt).getTime() : f.t || Date.now(); // 日時を触っていなければ秒まで残す
+    f.err = !isFinite(t) ? '日時を確認してください' : f.name && f.how === 'r:' + f.name ? '和了った人と放銃した人が同じです' : '';
     if (f.err) return;
     let id = f.id || Date.now();
     while (!f.id && S.ylog.some(function (y) { return y.id === id; })) id++;
@@ -1662,7 +1659,7 @@ const A = {
   ydel: function (v) {
     if (S.arm !== 'ydel' + v) { S.arm = 'ydel' + v; return; }
     S.ylog = S.ylog.filter(function (y) { return String(y.id) !== v; }); S.arm = null;
-    if (S.yf && String(S.yf.id) === v) S.yf = null;
+    S.yf = null; S.yMsg = '記録を消しました。';
   },
   opt: function (v) {
     S.opts[v] = !S.opts[v];
