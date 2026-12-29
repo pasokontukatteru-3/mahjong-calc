@@ -577,6 +577,13 @@ function rulesOf(g, cands) {
   }
   return { cfg: cands[0], by: none, sure: false };
 }
+// 通算で数える順位（0 が 1 位）。ルールの残っていない古い記録は、同点なのに結果が違えば起家優先とみなす
+function rankOf(g, i) {
+  if (g.rank) return g.rank[i] - 1;
+  return g.pts.filter(function (p, j) {
+    return p > g.pts[i] || (p === g.pts[i] && j < i && (g.cfg ? g.cfg.tie === 'seat' : g.res[j] !== g.res[i]));
+  }).length;
+}
 function removeGame(a, gi) {
   let at = 0;
   const parts = partsOf(a).map(function (p) {
@@ -671,7 +678,7 @@ function mRules() { return { kiriage: true, kazoe: false, wYakuman: false, renpu
 function defCfg(n) {
   if (n === 43) return { start: 35000, ret: 40000, uma: [0, 0, 0, 0], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 };
   return n === 4
-    ? { start: 25000, ret: 30000, uma: [30, 10, -10, -30], round: 'none', tie: 'split', rate: 0, chipPt: 2, tobi: 0 }
+    ? { start: 25000, ret: 30000, uma: [30, 10, -10, -30], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 }
     : { start: 35000, ret: 40000, uma: [20, 0, -20], round: 'none', tie: 'seat', rate: 0, chipPt: 2, tobi: 0 };
 }
 const FUS = [20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 110];
@@ -686,7 +693,7 @@ const S = {
   cfg: { 4: defCfg(4), 3: defCfg(3), 43: defCfg(43) },
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] }, 43: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] } },
   roster: [], editName: null, archive: [],
-  opts: { unit1000: true, scoreTab: false, fourHalf: false },
+  opts: { unit1000: true, scoreTab: false, fourHalf: false, tieSeat: true },
   merge: null, cut: null, edit: null, subs: [], ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', histN: 10, arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
@@ -703,6 +710,7 @@ const S = {
     Object.assign(S.opts, j.opts || {});
     MODES.forEach(function (n) {
       if (j.cfg && j.cfg[n]) Object.assign(S.cfg[n], j.cfg[n]);
+      if (!(j.opts && j.opts.tieSeat)) S.cfg[n].tie = 'seat'; // 以前の版の初期値（順位点を分ける）を一度だけ起家優先に変える
       if (!Array.isArray(S.cfg[n].uma) || S.cfg[n].uma.length !== seatsOf(n)) S.cfg[n].uma = defCfg(n).uma;
       const s = j.ses && j.ses[n];
       if (s && Array.isArray(s.names) && s.names.length === seatsOf(n) && Array.isArray(s.games)) S.ses[n] = s;
@@ -817,7 +825,7 @@ function importBackup(text) {
       if ([0, 5, 10, 15, 20, 30].indexOf(c.tobi) >= 0) o.tobi = c.tobi;
       if (isNums(c.uma, seatsOf(n))) o.uma = c.uma.slice();
       if (['none', 'half', '5-6', '4-5', 'up', 'down'].indexOf(c.round) >= 0) o.round = c.round;
-      if (c.tie === 'split' || c.tie === 'seat') o.tie = c.tie;
+      if (c.tie === 'split' || c.tie === 'seat') o.tie = d.opts && d.opts.tieSeat ? c.tie : 'seat';
       S.cfg[n] = o;
     });
   }
@@ -1007,7 +1015,7 @@ function buildSettle() {
         return '<option value="' + o[0] + '"' + (c.round === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label>' +
       '<label>同点のとき<select id="c' + n + '_tie" data-c="tie">' +
-      [['split', '順位点を分ける'], ['seat', '起家に近い人が上位']].map(function (o) {
+      [['seat', '起家に近い人が上位'], ['split', '順位点を分ける']].map(function (o) {
         return '<option value="' + o[0] + '"' + (c.tie === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label></div>' +
       '<div class="grid2"><label>1ptあたりの金額（0で非表示）<input id="c' + n + '_rate" data-c="rate" type="number" min="0" step="10" value="' + c.rate + '"></label>' +
@@ -1015,9 +1023,9 @@ function buildSettle() {
         return '<option value="' + v + '"' + (Number(c.tobi) === v ? ' selected' : '') + '>' + (v ? v + 'pt' : 'なし') + '</option>';
       }).join('') + '</select></label></div>' +
     '<p class="note">1pt＝1,000点。オカ（返し点と持ち点の差）はトップに入ります。持ち点が0点未満だと飛びです（0点ちょうどは飛びません）。' +
-      (n === 4 ? '初期値はMリーグ基準（25,000点持ち30,000点返し・ウマ10-30・同点は順位点を分ける）です。' : '') +
+      (n === 4 ? '初期値は25,000点持ち30,000点返し・ウマ10-30で、同じ持ち点なら起家に近い人が上の順位です。' : '') +
       'ルールの変更は、これから記録する半荘にだけ反映されます。</p>' +
-    '<div><button type="button" class="ghost" data-a="cfgReset" data-v="">' + (n === 4 ? 'Mリーグ基準に戻す' : '初期値に戻す') + '</button></div>';
+    '<div><button type="button" class="ghost" data-a="cfgReset" data-v="">' + '初期値に戻す' + '</button></div>';
 }
 
 // 名前欄。登録済みの名前から選ぶか、その場で追加する
@@ -1166,8 +1174,8 @@ function statsHTML(sel) {
         if (!show(nm)) return;
         const s = get(nm);
         s.games++; per[nm] += g.res[i];
-        if (g.pts) { // 同点は同じ順位として数える
-          const r = g.rank ? g.rank[i] - 1 : g.pts.filter(function (p) { return p > g.pts[i]; }).length;
+        if (g.pts) {
+          const r = rankOf(g, i);
           s.ranks[r]++; s.rankSum += r + 1; s.ranked++;
         }
       });
@@ -1187,7 +1195,7 @@ function statsHTML(sel) {
       return '<tr><td>' + esc(nm) + '<small class="raw">' + s.games + '半荘</small></td><td>' + ptCell(s.pt) + (anyRate ? '<small class="raw">' + signed(s.yen, '') + '</small>' : '') +
         '</td><td><b>' + (s.ranked ? (s.rankSum / s.ranked).toFixed(2) : '—') + '</b><small class="raw">' + s.ranks.join('-') + '</small></td></tr>';
     }).join('') + '</tbody></table></div>' +
-    '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同点は同じ順位として数えます。' + (S.players === 3 ? '半荘ごとに抜ける4人3打ちも、ここに入ります。' : '') + 'ほかの遊び方の成績は右上で切り替えると見られます。' + skipNote + '</p></div></details>');
+    '<p class="note">履歴に保存した' + mode + 'の対局が対象です。合計はチップ込みの pt、同じ持ち点の順位は、記録したときのルールで数えます。' + (S.players === 3 ? '半荘ごとに抜ける4人3打ちも、ここに入ります。' : '') + 'ほかの遊び方の成績は右上で切り替えると見られます。' + skipNote + '</p></div></details>');
 }
 
 function newId() {
@@ -1654,7 +1662,7 @@ const A = {
     e.seats = gameNames(a, g).slice();
     const near = a.games.filter(function (x) { return x.cfg; }).map(function (x) { return x.cfg; });
     e.gi = Number(v);
-    e.rule = rulesOf(g, [S.cfg[n]].concat(near, [defCfg(n)]));
+    e.rule = rulesOf(g, [S.cfg[n]].concat(near, [defCfg(n), Object.assign({}, S.cfg[n], { tie: 'split' }), Object.assign(defCfg(n), { tie: 'split' })]));
     e.u1000 = S.opts.unit1000 && g.pts.every(function (p) { return p % 1000 === 0; });
     e.vals = g.pts.map(function (p) { return String(e.u1000 ? p / 1000 : p); });
     const b = g.order ? g.order.filter(function (i) { return g.pts[i] < 0; }) : [];
