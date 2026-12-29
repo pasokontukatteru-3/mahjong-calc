@@ -1,4 +1,4 @@
-const CACHE = 'mahjong-calc-601082ea3b';
+const CACHE = 'mahjong-calc-5b0e8bb9d3';
 const SHELL = ['./', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));

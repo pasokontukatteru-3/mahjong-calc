@@ -62,7 +62,20 @@ h2 { font-size: 13px; font-weight: 700; color: var(--muted); margin: 0; letter-s
 .seg button:first-child { border-left: 0; }
 .seg button[aria-pressed="true"] { background: var(--felt); color: var(--felt-ink); font-weight: 700; }
 .top .seg button { min-height: 34px; padding-inline: 14px; }
-.tabs button { min-height: 44px; font-size: 16px; }
+.tabs button { min-height: 44px; font-size: 16px; padding-inline: 2px; white-space: nowrap; }
+textarea { font: inherit; font-size: 16px; color: inherit; width: 100%; min-height: 76px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 8px 10px; resize: vertical; }
+.tiles { display: flex; flex-wrap: wrap; gap: 3px; min-height: 40px; align-items: center; }
+.tile { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; width: 26px; height: 36px; padding: 0; border: 1px solid #b9b295; border-bottom-width: 3px; border-radius: 4px; background: #fffdf3; color: #1c1c1c; font-size: 14px; font-weight: 700; line-height: 1.05; }
+.tile small { font-size: 10px; }
+.tile.m, .tile.r { color: #b3261e; } .tile.p { color: #1c4f8f; } .tile.s, .tile.g { color: #1f6b4a; }
+.tile.win { margin-left: 9px; outline: 2px solid var(--felt); outline-offset: 1px; }
+.pal { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
+.pal .tile { width: 100%; height: 42px; }
+.pal .tile:disabled { opacity: .3; cursor: default; }
+.ycard { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ycard h3 { font-family: var(--display); font-weight: 800; font-size: 19px; margin: 0; }
+.ycard p { margin: 0; overflow-wrap: anywhere; }
+.ycard .memo { white-space: pre-wrap; font-size: 14px; }
 
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .row { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; }
@@ -184,6 +197,7 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
   <nav class="seg tabs" id="tabs" aria-label="画面の切り替え">
     <button type="button" data-a="tab" data-v="settle">精算</button>
     <button type="button" data-a="tab" data-v="history">履歴</button>
+    <button type="button" data-a="tab" data-v="yakuman">役満</button>
     <button type="button" data-a="tab" data-v="score">点数計算</button>
   </nav>
 
@@ -222,6 +236,8 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
   </section>
 
   <section id="tab-history" class="stack" hidden></section>
+
+  <section id="tab-yakuman" class="stack" hidden></section>
 
   <section id="tab-score" class="stack" hidden></section>
 
@@ -575,6 +591,25 @@ const YAKUMAN = [
 const YMM = {};
 YAKUMAN.forEach(function (y) { YMM[y[0]] = { open: y[2], w: y[3], only: y[4] }; });
 const YM_EXCL = [['kokushi', 'kokushi13'], ['suanko', 'suankotanki'], ['churen', 'junchuren'], ['shosushi', 'daisushi']];
+// ---- 役満の記録 ----
+const YNAME = { kazoe: '数え役満' };
+YAKUMAN.forEach(function (y) { YNAME[y[0]] = y[1]; });
+const HONORS = ['', '東', '南', '西', '北', '白', '發', '中'];
+const TILES = [];
+['m', 'p', 's'].forEach(function (k) { for (let i = 1; i <= 9; i++) TILES.push(k + i); });
+for (let i = 1; i <= 7; i++) TILES.push('z' + i);
+function cleanYlog(y) { // 端末の保存内容とバックアップの両方に使う。必須の項目がなければ null
+  if (!y || !Number.isFinite(y.id) || !Number.isFinite(y.t) || typeof y.name !== 'string' || !y.name || !Array.isArray(y.types)) return null;
+  const types = y.types.filter(function (x) { return Object.prototype.hasOwnProperty.call(YNAME, x); });
+  if (!types.length) return null;
+  const int = function (v, hi) { return Number.isInteger(v) && v >= 0 && v <= hi ? v : 0; };
+  const str = function (v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; };
+  return {
+    id: y.id, t: y.t, n: y.n === 3 ? 3 : 4, name: y.name.slice(0, 10), how: y.how === 't' || /^r:./.test(y.how) ? str(y.how, 12) : '', types: types,
+    wind: /^[東南西北]$/.test(y.wind) ? y.wind : '', kyoku: int(y.kyoku, 4), honba: int(y.honba, 20), seat: y.seat === '親' || y.seat === '子' ? y.seat : '',
+    turn: int(y.turn, 30), tiles: Array.isArray(y.tiles) ? y.tiles.filter(function (x) { return TILES.indexOf(x) >= 0; }).slice(0, 18) : [], note: str(y.note, 300)
+  };
+}
 // 初期値は Mリーグ公式ルール基準（三麻の精算だけは一般的な値）
 function mRules() { return { kiriage: true, kazoe: false, wYakuman: false, renpu4: false }; }
 function defCfg(n) {
@@ -595,7 +630,7 @@ const S = {
   ses: { 4: { names: ['A', 'B', 'C', 'D'], games: [], chips: [0, 0, 0, 0] }, 3: { names: ['A', 'B', 'C'], games: [], chips: [0, 0, 0] } },
   roster: [], editName: null, archive: [],
   opts: { unit1000: true, scoreTab: false },
-  merge: null, cut: null, edit: null, openId: null, histMsg: '', arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
+  merge: null, cut: null, edit: null, ylog: [], yf: null, yMsg: '', openId: null, histMsg: '', arm: null, pending: null, ord: null, by: [], ptsKey: '', filter: []
 };
 
 (function load() {
@@ -617,6 +652,7 @@ const S = {
       if (!Array.isArray(S.ses[n].chips) || S.ses[n].chips.length !== n) S.ses[n].chips = new Array(n).fill(0);
     });
     if (Array.isArray(j.archive)) S.archive = j.archive.filter(function (a) { return a && Array.isArray(a.games) && Array.isArray(a.names); });
+    if (Array.isArray(j.ylog)) S.ylog = j.ylog.map(cleanYlog).filter(Boolean);
     if (Array.isArray(j.roster)) S.roster = j.roster.filter(function (x) { return typeof x === 'string' && x; });
     else [4, 3].forEach(function (n) { // 以前の版で付けた名前を引き継ぐ
       S.ses[n].names.forEach(function (nm, i) { if (nm !== 'ABCD'[i] && S.roster.indexOf(nm) < 0) S.roster.push(nm); });
@@ -627,7 +663,7 @@ const S = {
 })();
 function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ players: S.players, rules: S.rules, cfg: S.cfg, ses: S.ses, roster: S.roster, archive: S.archive, opts: S.opts }));
+    localStorage.setItem(KEY, JSON.stringify({ players: S.players, rules: S.rules, cfg: S.cfg, ses: S.ses, roster: S.roster, archive: S.archive, ylog: S.ylog, opts: S.opts }));
     return true;
   } catch (e) { return false; }
 }
@@ -635,7 +671,7 @@ function save() {
 // ---- バックアップ ----
 function backupText() {
   return JSON.stringify({ app: 'mahjong-calc', version: 1, savedAt: Date.now(),
-    data: { players: S.players, rules: S.rules, cfg: S.cfg, ses: S.ses, roster: S.roster, archive: S.archive, opts: S.opts } });
+    data: { players: S.players, rules: S.rules, cfg: S.cfg, ses: S.ses, roster: S.roster, archive: S.archive, ylog: S.ylog, opts: S.opts } });
 }
 function bkMsg(t) { $('#bkmsg').textContent = t; }
 function exportBackup() {
@@ -666,7 +702,7 @@ function importBackup(text) {
   const list = d.archive.map(cleanMatch);
   if (list.some(function (x) { return !x; })) return bkMsg('ファイルが壊れているようです。何も変更していません。');
 
-  const before = { archive: S.archive, roster: S.roster, ses: S.ses, cfg: S.cfg, rules: S.rules, opts: S.opts, players: S.players };
+  const before = { ylog: S.ylog, archive: S.archive, roster: S.roster, ses: S.ses, cfg: S.cfg, rules: S.rules, opts: S.opts, players: S.players };
   const busy = function (s) { return s.games.length > 0 || s.chips.some(function (x) { return x !== 0; }); };
   const fresh = !S.archive.length && !busy(S.ses[3]) && !busy(S.ses[4]); // 記録のない端末なら設定も戻す
   const ids = {};
@@ -686,6 +722,11 @@ function importBackup(text) {
   S.archive = S.archive.concat(add).sort(function (a, b) { return a.date - b.date || a.id - b.id; });
   S.roster = S.roster.slice();
   (Array.isArray(d.roster) ? d.roster : []).forEach(function (x) { if (typeof x === 'string') addRoster(x); });
+
+  const yids = {};
+  S.ylog.forEach(function (y) { yids[y.id] = true; });
+  const yadd = (Array.isArray(d.ylog) ? d.ylog : []).map(cleanYlog).filter(function (y) { if (!y || yids[y.id]) return false; yids[y.id] = true; return true; });
+  S.ylog = S.ylog.concat(yadd);
 
   let resumed = 0, skipped = 0;
   S.ses = Object.assign({}, S.ses);
@@ -723,6 +764,7 @@ function importBackup(text) {
   buildSettle();
   render();
   bkMsg((add.length ? add.length + '件の対局を追加しました。' : '追加する対局はありませんでした。') +
+    (yadd.length ? '役満の記録を' + yadd.length + '件追加しました。' : '') +
     (resumed ? '進行中の対局も戻しました。' : '') + (skipped ? 'ファイル内の進行中の対局は、この端末に進行中の対局があるため読み込んでいません。' : ''));
 }
 
@@ -1187,6 +1229,76 @@ function renderHistory() {
   root.querySelectorAll('details').forEach(function (d) { if (d.id in open ? open[d.id] : (d.id === newest || d.id === 'd-stats')) d.open = true; });
 }
 
+function tileHTML(c, attrs, cls) {
+  const k = c[0], n = Number(c[1]), kind = k !== 'z' ? k : n === 6 ? 'g' : n === 7 ? 'r' : 'z';
+  const label = k === 'z' ? HONORS[n] : n + { m: '萬', p: '筒', s: '索' }[k];
+  const inner = k === 'z' ? HONORS[n] : n + '<small>' + label[1] + '</small>';
+  const at = ' class="tile ' + kind + (cls || '') + '" aria-label="' + label + '"';
+  return attrs ? '<button type="button"' + at + attrs + '>' + inner + '</button>' : '<span role="img"' + at + '>' + inner + '</span>';
+}
+// 最後に入れた牌を和了牌として、残りを並べて見せる
+function handHTML(tiles, editable) {
+  const idx = tiles.map(function (_, i) { return i; }), last = idx.pop();
+  idx.sort(function (a, b) { return TILES.indexOf(tiles[a]) - TILES.indexOf(tiles[b]); });
+  return '<div class="tiles">' + idx.concat(last === undefined ? [] : [last]).map(function (i) {
+    return tileHTML(tiles[i], editable ? ' data-a="yRm" data-v="' + i + '"' : '', i === last ? ' win' : '');
+  }).join('') + '</div>';
+}
+function localDT(t) {
+  const d = new Date(t), p = function (x) { return String(x).padStart(2, '0'); };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function yakumanForm() {
+  const f = S.yf, names = [];
+  S.ses[f.n].names.concat(S.roster, f.name || [], f.how.slice(2) || []).forEach(function (x) { if (names.indexOf(x) < 0) names.push(x); });
+  const opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; };
+  const pick = function (key, list, cur) {
+    return '<div class="chips">' + list.map(function (o) {
+      return '<button type="button" class="chip" data-a="yPick" data-v="' + key + ':' + o[0] + '" aria-pressed="' + (o[0] === String(cur)) + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  };
+  const cnt = {};
+  f.tiles.forEach(function (c) { cnt[c] = (cnt[c] || 0) + 1; });
+  return '<div class="mergebox"><h2>' + (f.id ? '役満の記録を直す' : '役満を記録') + '</h2>' +
+    '<div class="lbl">役満（複数選べます）<div class="chips">' + Object.keys(YNAME).map(function (id) {
+      return '<button type="button" class="chip" data-a="yType" data-v="' + id + '" aria-pressed="' + (f.types.indexOf(id) >= 0) + '">' + YNAME[id] + '</button>';
+    }).join('') + '</div></div>' +
+    '<div class="grid2"><label>和了った人<select data-yf="name">' + opt('', '選んでください', f.name) + names.map(function (x) { return opt(x, x, f.name); }).join('') + '</select></label>' +
+      '<label>和了り方<select data-yf="how">' + opt('', '未入力', f.how) + opt('t', 'ツモ', f.how) + names.map(function (x) { return opt('r:' + x, x + 'からロン', f.how); }).join('') + '</select></label></div>' +
+    '<label>日時<input type="datetime-local" data-yf="dt" value="' + esc(f.dt) + '"></label>' +
+    '<div class="lbl">局面' + pick('wind', [['東', '東場'], ['南', '南場'], ['西', '西場'], ['北', '北場']], f.wind) +
+      pick('kyoku', [1, 2, 3, 4].slice(0, f.n).map(function (x) { return [String(x), x + '局']; }), f.kyoku) + pick('seat', [['親', '親'], ['子', '子']], f.seat) + '</div>' +
+    '<div class="grid2"><div class="lbl">本場' + stepper('yHonba', f.honba + '本場', f.honba > 0, f.honba < 20) + '</div>' +
+      '<div class="lbl">巡目' + stepper('yTurn', f.turn ? f.turn + '巡目' : '未入力', f.turn > 0, f.turn < 30) + '</div></div>' +
+    '<div class="lbl">手牌（' + f.tiles.length + '枚）' + (f.tiles.length ? handHTML(f.tiles, true) : '') +
+      '<div class="pal">' + TILES.map(function (c) { return tileHTML(c, ' data-a="yTile" data-v="' + c + '"' + (cnt[c] >= 4 || f.tiles.length >= 18 ? ' disabled' : '')); }).join('') + '</div></div>' +
+    '<p class="note">鳴いた牌も入れて、和了牌を最後に押してください。入れた牌を押すと消えます。</p>' +
+    (f.tiles.length ? '<div><button type="button" class="ghost" data-a="yClear" data-v="">手牌をすべて消す</button></div>' : '') +
+    '<label>メモ（鳴き・待ち・点数状況など）<textarea data-yf="note" maxlength="300">' + esc(f.note) + '</textarea></label>' +
+    (f.err ? '<p class="warn" role="alert">' + f.err + '</p>' : '') +
+    '<div class="grid2"><button type="button" class="ghost" data-a="yClose" data-v="">やめる</button><button type="button" class="primary" data-a="ySave" data-v="">保存</button></div></div>';
+}
+function renderYakuman() {
+  const root = $('#tab-yakuman'), list = S.ylog.slice().sort(function (a, b) { return b.t - a.t || b.id - a.id; }), cnt = {};
+  list.forEach(function (y) { cnt[y.name] = (cnt[y.name] || 0) + 1; });
+  let h = S.yMsg ? '<p class="note" role="status">' + S.yMsg + '</p>' : '';
+  h += S.yf ? yakumanForm() : '<button type="button" class="primary" data-a="yNew" data-v="">役満を記録する</button>';
+  if (!list.length) h += S.yf ? '' : '<p class="empty">まだ記録がありません。役満が出たら、日時・局面・手牌を残せます。</p>';
+  else h += '<h2>これまでの役満（' + list.length + '回）</h2><p class="note">' + Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; }).map(function (x) { return esc(x) + ' ' + cnt[x] + '回'; }).join('　') + '</p>';
+  h += list.map(function (y) {
+    const armed = S.arm === 'ydel' + y.id;
+    const place = (y.wind ? y.wind + (y.kyoku ? '' : '場') : '') + (y.kyoku ? y.kyoku + '局' : '');
+    const info = [y.n === 4 ? '四麻' : '三麻', place, y.honba ? y.honba + '本場' : '', y.seat, y.turn ? y.turn + '巡目' : ''].filter(Boolean).join('・');
+    return '<article class="ycard"><h3>' + y.types.map(function (x) { return YNAME[x]; }).join('・') + '</h3>' +
+      '<p><b>' + esc(y.name) + '</b>' + (y.how ? '　' + (y.how === 't' ? 'ツモ' : esc(y.how.slice(2)) + 'からロン') : '') + '</p>' +
+      '<p class="note">' + dateStr(y.t) + ' ' + hm(y.t) + '<br>' + info + '</p>' + (y.tiles.length ? handHTML(y.tiles) : '') +
+      (y.note ? '<p class="memo">' + esc(y.note) + '</p>' : '') +
+      '<div class="hbtns"><button type="button" class="ghost" data-a="yEdit" data-v="' + y.id + '">直す</button>' +
+      '<button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="ydel" data-v="' + y.id + '">' + (armed ? 'もう一度押すと消去' : '消す') + '</button></div></article>';
+  }).join('');
+  root.innerHTML = h;
+}
+
 function parsePt(v) {
   v = String(v).replace(/[,\s，]/g, '').replace(/^[▲－ー−]/, '-');
   if (v === '') return null;
@@ -1404,6 +1516,45 @@ const A = {
     replaceMatches([v], r);
     S.cut = null; S.openId = r[0].id; S.histMsg = 'まとめる前の' + r.length + '件に戻しました。';
   },
+  yNew: function () { S.yf = { id: 0, n: S.players, types: [], name: '', how: '', dt: localDT(Date.now()), wind: '', kyoku: 0, seat: '', honba: 0, turn: 0, tiles: [], note: '' }; },
+  yEdit: function (v) {
+    const y = S.ylog.find(function (x) { return String(x.id) === v; });
+    S.yf = Object.assign({}, y, { types: y.types.slice(), tiles: y.tiles.slice(), dt: localDT(y.t) });
+    scrollTo(0, 0);
+  },
+  yClose: function () { S.yf = null; },
+  yType: function (id) {
+    const t = S.yf.types, on = t.indexOf(id) >= 0;
+    const drop = on ? [id] : [].concat.apply([], YM_EXCL.filter(function (g) { return g.indexOf(id) >= 0; }));
+    S.yf.types = t.filter(function (x) { return drop.indexOf(x) < 0; }).concat(on ? [] : [id]);
+  },
+  yPick: function (v) {
+    const p = v.split(':'), k = p[0], val = k === 'kyoku' ? Number(p[1]) : p[1];
+    S.yf[k] = S.yf[k] === val ? (k === 'kyoku' ? 0 : '') : val; // もう一度押すと未入力に戻る
+  },
+  yHonba: function (v) { S.yf.honba = clamp(S.yf.honba + Number(v), 0, 20); },
+  yTurn: function (v) { S.yf.turn = clamp(S.yf.turn + Number(v), 0, 30); },
+  yTile: function (v) { S.yf.tiles.push(v); },
+  yRm: function (v) { S.yf.tiles.splice(Number(v), 1); },
+  yClear: function () { S.yf.tiles = []; },
+  ySave: function () {
+    const f = S.yf, same = f.id && localDT(f.t) === f.dt, t = same ? f.t : new Date(f.dt).getTime(); // 日時を触っていなければ秒まで残す
+    f.err = !f.types.length ? '役満の種類を選んでください' : !f.name ? '和了った人を選んでください' : !isFinite(t) ? '日時を入力してください' :
+      f.how === 'r:' + f.name ? '和了った人と放銃した人が同じです' : '';
+    if (f.err) return;
+    let id = f.id || Date.now();
+    while (!f.id && S.ylog.some(function (y) { return y.id === id; })) id++;
+    const y = cleanYlog(Object.assign({}, f, { id: id, t: t }));
+    S.ylog = S.ylog.filter(function (x) { return x.id !== id; }).concat(y);
+    S.yMsg = f.id ? '記録を直しました。' : '役満を記録しました。';
+    S.yf = null;
+    scrollTo(0, 0);
+  },
+  ydel: function (v) {
+    if (S.arm !== 'ydel' + v) { S.arm = 'ydel' + v; return; }
+    S.ylog = S.ylog.filter(function (y) { return String(y.id) !== v; }); S.arm = null;
+    if (S.yf && String(S.yf.id) === v) S.yf = null;
+  },
   opt: function (v) {
     S.opts[v] = !S.opts[v];
     if (v === 'unit1000') buildSettle();
@@ -1436,9 +1587,11 @@ function render(focusKey) {
   $('#tab-score').hidden = S.tab !== 'score';
   $('#tab-settle').hidden = S.tab !== 'settle';
   $('#tab-history').hidden = S.tab !== 'history';
+  $('#tab-yakuman').hidden = S.tab !== 'yakuman';
   renderScore();
   renderSettle();
   renderHistory();
+  renderYakuman();
   if (focusKey) {
     const els = document.querySelectorAll('[data-a]');
     for (let i = 0; i < els.length; i++) {
@@ -1451,8 +1604,8 @@ document.addEventListener('click', function (e) {
   const b = e.target.closest('[data-a]');
   if (!b || b.disabled) return;
   const a = b.dataset.a, v = b.dataset.v;
-  if (a !== 'del' && a !== 'reset' && a !== 'hdel' && a !== 'edel') S.arm = null;
-  S.histMsg = '';
+  if (a !== 'del' && a !== 'reset' && a !== 'hdel' && a !== 'edel' && a !== 'ydel') S.arm = null;
+  S.histMsg = ''; S.yMsg = '';
   if (a === 'tab') { S.merge = null; S.cut = null; S.edit = null; }
   A[a](v);
   save();
@@ -1466,6 +1619,7 @@ document.addEventListener('input', function (e) {
     if (el.value === '__new__') { S.editName = i; renderNames(); $('#nmw' + i + ' input').focus(); return; }
     setName(i, el.value);
     renderNames();
+  } else if (el.dataset.yf) { if (S.yf) S.yf[el.dataset.yf] = el.value; return;
   } else if (S.edit && (el.dataset.ep || el.dataset.ec || el.dataset.en || el.dataset.eby)) {
     const d = el.dataset, e2 = S.edit;
     if (d.ep) e2.vals[d.ep] = el.value;
