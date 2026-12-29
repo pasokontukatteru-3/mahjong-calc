@@ -1344,6 +1344,7 @@ function yakumanForm() {
     '<div class="grid2"><label>和了った人<select data-yf="name">' + opt('', '未入力', f.name) + names.map(function (x) { return opt(x, x, f.name); }).join('') + '</select></label>' +
       '<label>和了り方<select data-yf="how">' + opt('', '未入力', f.how) + opt('t', 'ツモ', f.how) + names.map(function (x) { return opt('r:' + x, x + 'からロン', f.how); }).join('') + '</select></label></div>' +
     '<label>日時<input type="datetime-local" data-yf="dt" value="' + esc(f.dt) + '"></label>' +
+    '<div class="lbl">人数' + pick('n', [['4', '四麻'], ['3', '三麻']], f.n) + '</div>' +
     '<div class="lbl">局面' + pick('wind', [['東', '東場'], ['南', '南場'], ['西', '西場'], ['北', '北場']], f.wind) +
       pick('kyoku', [1, 2, 3, 4].map(function (x) { return [String(x), x + '局']; }), f.kyoku) + pick('seat', [['親', '親'], ['子', '子']], f.seat) + '</div>' +
     '<div class="grid2"><div class="lbl">本場' + stepper('yHonba', f.honba + '本場', f.honba > 0, f.honba < 20) + '</div>' +
@@ -1636,6 +1637,7 @@ const A = {
     S.yf.types = t.filter(function (x) { return drop.indexOf(x) < 0; }).concat(on ? [] : [id]);
   },
   yPick: function (v) {
+    if (v === 'n:3' || v === 'n:4') { S.yf.n = Number(v[2]); return; }
     const p = v.split(':'), k = p[0], val = k === 'kyoku' ? Number(p[1]) : p[1];
     S.yf[k] = S.yf[k] === val ? (k === 'kyoku' ? 0 : '') : val; // もう一度押すと未入力に戻る
   },
