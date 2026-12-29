@@ -149,9 +149,8 @@ th:first-child, td:first-child { text-align: left; color: var(--muted); font-siz
 tfoot td { font-weight: 700; font-size: 16px; border-bottom: 0; }
 tfoot tr.yen td { font-size: 13px; font-weight: 500; padding-top: 0; }
 td.x { width: 1%; padding-right: 0; }
-td.act { position: sticky; right: 0; background: var(--bg); }
 td.off { color: var(--muted); }
-td.x .ghost { min-height: 30px; padding: 2px 8px; }
+td .ghost.fix { display: block; min-height: 32px; padding: 2px 8px; margin-top: 4px; }
 table.stats td { font-size: 14px; }
 table.stats td:first-child { color: var(--fg); font-size: 14px; font-weight: 700; }
 table.stats th, table.stats td { padding-inline: 5px; }
@@ -1051,14 +1050,14 @@ function sessionTable(names, games, chips, rate, chipPt, deletable) {
   const body = games.map(function (g, gi) {
     const seat = names.map(function (nm, c) { return mixed ? (g.names || names).indexOf(nm) : c; }); // 列 → 席。打っていなければ -1
     seat.forEach(function (i, c) { if (i >= 0) tot[c] += g.res[i]; });
-    return '<tr><td>' + (gi + 1) + (g.t ? '<small class="raw">' + hm(g.t) + '</small>' : '') + '</td>' +
+    return '<tr><td>' + (gi + 1) + (g.t ? '<small class="raw">' + hm(g.t) + '</small>' : '') + (deletable ? '<button type="button" class="ghost fix" data-a="curEdit" data-v="' + gi + '" aria-label="' + (gi + 1) + '半荘目を直す">直す</button>' : '') + '</td>' +
       seat.map(function (i) { if (i < 0) return '<td class="off">—</td>'; return '<td>' + ptCell(g.res[i]) + (g.pts ? '<small class="raw">' + fmt(g.pts[i]) + (g.rank && g.pts[i] < 0 ? '<br>' + g.rank[i] + '位' : '') + '</small>' : '') + (deletable && g.cfg && g.order ? upButton('gup', gi + ':', g.pts, g, i) : '') + '</td>'; }).join('') +
-      '<td class="x' + (deletable ? ' act' : '') + '">' + (deletable ? '<button type="button" class="ghost" data-a="curEdit" data-v="' + gi + '" aria-label="' + (gi + 1) + '半荘目を直す">直す</button>' : '') + '</td></tr>';
+      '</tr>';
   }).join('');
   const grand = tot.map(function (t, i) { return t + Math.round(chips[i] * chipPt * 10); });
-  const cells = function (arr, f) { return arr.map(function (t) { return '<td>' + f(t) + '</td>'; }).join('') + '<td></td></tr>'; };
+  const cells = function (arr, f) { return arr.map(function (t) { return '<td>' + f(t) + '</td>'; }).join('') + '</tr>'; };
   const sgn = function (x, unit) { return '<span class="pts' + (x < 0 ? ' neg' : '') + '">' + signed(x, unit) + '</span>'; };
-  const html = '<div class="scroll"><table><thead><tr><th>半荘</th>' + names.map(function (nm) { return '<th>' + esc(nm) + '</th>'; }).join('') + '<th></th></tr></thead>' +
+  const html = '<div class="scroll"><table><thead><tr><th>半荘</th>' + names.map(function (nm) { return '<th>' + esc(nm) + '</th>'; }).join('') + '</tr></thead>' +
     '<tbody>' + body + '</tbody><tfoot>' +
     (hasChips
       ? '<tr class="sub"><td>半荘計</td>' + cells(tot, ptCell) +
