@@ -162,6 +162,7 @@ small.raw { display: block; font-size: 11px; font-weight: 400; color: var(--mute
 .up { min-height: 32px; padding: 2px 9px; font-size: 12px; color: var(--felt); border-color: var(--felt); white-space: nowrap; }
 .tobi { display: flex; flex-direction: column; gap: 8px; }
 .mergebox { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+#history { display: flex; flex-direction: column; gap: 10px; }
 .hbtns { display: flex; flex-wrap: wrap; gap: 8px; }
 .hbtns .mergebox { flex: 1 1 100%; min-width: 0; }
 .edrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 8px; align-items: center; color: var(--fg); font-size: 15px; font-weight: 500; }
@@ -196,10 +197,11 @@ label, .lbl { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
       <div id="sum" class="sum"></div>
       <ul id="preview" class="preview"></ul>
       <div id="tobi" class="tobi" hidden></div>
-      <button type="button" class="primary" id="rec" data-a="record" data-v="">この半荘を記録</button>
+      <button type="button" class="primary" id="rec" data-a="record" data-v="">この半荘を保存</button>
     </div>
     <div class="stack">
-      <div class="bar"><h2>記録</h2><span id="resetwrap"></span></div>
+      <p id="setmsg" class="note" role="status" hidden></p>
+      <div class="bar"><h2 id="curttl">今日の結果</h2><span id="resetwrap"></span></div>
       <div id="history"></div>
     </div>
     <details id="d-chip">
@@ -997,10 +999,9 @@ function sessionTable(names, games, chips, rate, chipPt, deletable) {
   const n = names.length, tot = new Array(n).fill(0), hasChips = chips.some(function (x) { return x !== 0; });
   const body = games.map(function (g, gi) {
     g.res.forEach(function (t, i) { tot[i] += t; });
-    const armed = deletable && S.arm === 'del' + gi;
     return '<tr><td>' + (gi + 1) + (g.t ? '<small class="raw">' + hm(g.t) + '</small>' : '') + '</td>' +
       g.res.map(function (t, i) { return '<td>' + ptCell(t) + (g.pts ? '<small class="raw">' + fmt(g.pts[i]) + (g.rank && g.pts[i] < 0 ? '<br>' + g.rank[i] + '位' : '') + '</small>' : '') + (deletable && g.cfg && g.order ? upButton('gup', gi + ':', g.pts, g, i) : '') + '</td>'; }).join('') +
-      '<td class="x">' + (deletable ? '<button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="del" data-v="' + gi + '" aria-label="' + (gi + 1) + '半荘目を消す">' + (armed ? '消す？' : '×') + '</button>' : '') + '</td></tr>';
+      '<td class="x">' + (deletable ? '<button type="button" class="ghost" data-a="curEdit" data-v="' + gi + '" aria-label="' + (gi + 1) + '半荘目を直す">直す</button>' : '') + '</td></tr>';
   }).join('');
   const grand = tot.map(function (t, i) { return t + Math.round(chips[i] * chipPt * 10); });
   const cells = function (arr, f) { return arr.map(function (t) { return '<td>' + f(t) + '</td>'; }).join('') + '<td></td></tr>'; };
@@ -1131,12 +1132,26 @@ function editHTML(a) {
       (e.rule.sure ? '' : '<p class="warn">記録したときの精算ルールが分からないため、いまの「精算ルール」で計算し直します。</p>') +
       '<div id="edprev" class="tobi"></div>' +
       '<div class="grid2"><button type="button" class="ghost" data-a="edGame" data-v="">戻る</button><button type="button" class="primary" id="edsave" data-a="edPts" data-v="">この半荘を直す</button></div>' +
-      (a.games.length > 1 ? '<div><button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="edel" data-v="">' + (armed ? 'もう一度押すと消去' : 'この半荘を消す') + '</button></div>' : '');
+      (a.games.length > 1 || id === 'cur' ? '<div><button type="button" class="ghost' + (armed ? ' armed' : '') + '" data-a="edel" data-v="">' + (armed ? 'もう一度押すと消去' : 'この半荘を消す') + '</button></div>' : '');
   }
   return h + '</div>';
 }
-function editMatch() { return S.edit ? normMatch(S.archive.find(function (a) { return String(a.id) === S.edit.id; })) : null; }
-function saveMatch(a) { S.archive = S.archive.map(function (x) { return x.id === a.id ? a : x; }); }
+// id が 'cur' のときは、履歴に移す前の「今日の結果」を直す
+function editMatch() {
+  if (S.edit && S.edit.id === 'cur') {
+    const s = S.ses[S.players];
+    return { id: 'cur', date: 0, names: s.names.slice(), games: s.games, chips: s.chips.slice(), rate: 0, chipPt: 0 };
+  }
+  return S.edit ? normMatch(S.archive.find(function (a) { return String(a.id) === S.edit.id; })) : null;
+}
+function saveMatch(a) {
+  if (a.id === 'cur') { S.ses[S.players].games = a.games; return; }
+  S.archive = S.archive.map(function (x) { return x.id === a.id ? a : x; });
+}
+function closeGame(msg) { // 半荘の編集を終える
+  if (S.edit.id === 'cur') { S.edit = null; S.histMsg = msg; }
+  else { S.edit.msg = msg; S.edit.gi = null; }
+}
 // 入力に合わせて、確認表示と保存ボタンだけを更新する
 function renderEdit() {
   const e = S.edit, box = $('#edprev');
@@ -1191,9 +1206,9 @@ function cutHTML(a) {
 function renderHistory() {
   const root = $('#tab-history'), open = {}, cur = S.ses[S.players];
   root.querySelectorAll('details').forEach(function (d) { open[d.id] = d.open; });
-  let html = cur.games.length ? '<p class="note">進行中の対局（' + cur.games.length + '半荘）は「精算」にあります。保存して終了すると、ここに並びます。</p>' : '';
+  let html = cur.games.length ? '<p class="note">進行中の結果（' + cur.games.length + '半荘）は「精算」にあります。「麻雀を終了して履歴に移す」を押すと、ここに並びます。</p>' : '';
   if (!S.archive.length) {
-    html += '<p class="empty">保存した対局はまだありません。「精算」で半荘を記録し、「この対局を履歴に保存して終了」を押すと、日付ごとにここへ残ります。</p>';
+    html += '<p class="empty">保存した対局はまだありません。「精算」で半荘ごとに保存し、最後に「麻雀を終了して履歴に移す」を押すと、日付ごとにここへ残ります。</p>';
   } else {
     const sel = activeFilter();
     html += statsHTML(sel) || '<p class="note">' + (S.players === 4 ? '四麻' : '三麻') + 'の対局はまだ保存されていません。</p>';
@@ -1352,20 +1367,26 @@ function renderSettle() {
     (chipSum ? '増減の合計が' + signed(chipSum, '枚') + 'ずれています' : '増減の合計は0枚で合っています') + '</span></div>';
 
   const has = games.length > 0 || hasChips;
-  $('#resetwrap').innerHTML = has ? '<button type="button" class="ghost' + (S.arm === 'reset' ? ' armed' : '') + '" data-a="reset" data-v="">' + (S.arm === 'reset' ? 'もう一度押すと全消去' : '記録をすべて消す') + '</button>' : '';
+  $('#resetwrap').innerHTML = has ? '<button type="button" class="ghost' + (S.arm === 'reset' ? ' armed' : '') + '" data-a="reset" data-v="">' + (S.arm === 'reset' ? 'もう一度押すと全消去' : 'すべて消す') + '</button>' : '';
+  const t0 = games[0] && games[0].t; // 前の日から残っているときは日付を出す
+  $('#curttl').textContent = !t0 || dateStr(t0) === dateStr(Date.now()) ? '今日の結果' : dateStr(t0) + 'の結果';
+  $('#setmsg').textContent = S.histMsg; $('#setmsg').hidden = !S.histMsg;
   if (!has) {
-    hist.innerHTML = '<p class="empty">まだ記録がありません。半荘が終わったら持ち点を入れて「この半荘を記録」を押すと、ここに累計が出ます。</p>';
+    hist.innerHTML = '<p class="empty">まだ結果がありません。半荘が終わるごとに持ち点を入れて「この半荘を保存」を押すと、ここに累計が出ます。</p>';
     return;
   }
   const t = sessionTable(ses.names, games, chips, Number(c.rate) || 0, Number(c.chipPt) || 0, true);
-  hist.innerHTML = t.html + '<p class="note">各マスの下段は終了時の持ち点です。</p>' +
-    '<button type="button" class="ghost wide" data-a="archive" data-v="">この対局を履歴に保存して終了</button>';
+  const armed = S.arm === 'archive';
+  hist.innerHTML = t.html + (S.edit && S.edit.id === 'cur' ? editHTML(editMatch()) : '') +
+    '<p class="note">各マスの下段は終了時の持ち点です。半荘ごとにこの端末へ保存しているので、アプリを閉じても残ります。</p>' +
+    '<button type="button" class="ghost wide' + (armed ? ' armed' : '') + '" data-a="archive" data-v="">' + (armed ? 'もう一度押すと終了' : '麻雀を終了して履歴に移す') + '</button>';
+  renderEdit();
 }
 
 // ---- 操作 ----
 const A = {
   tab: function (v) { S.tab = v; },
-  players: function (v) { S.players = Number(v); buildSettle(); },
+  players: function (v) { S.edit = null; S.players = Number(v); buildSettle(); },
   dealer: function (v) { S.dealer = v === '1'; },
   tsumo: function (v) { S.tsumo = v === '1'; },
   menzen: function (v) {
@@ -1405,26 +1426,28 @@ const A = {
     if (!S.pending) return;
     // あとで順位や点数を直せるよう、記録時のルールも残す
     S.ses[S.players].games.push(makeGame(S.pending.pts, S.cfg[S.players], S.ord, S.by, Date.now()));
+    S.edit = null; S.histMsg = S.ses[S.players].games.length + '半荘目を保存しました。';
     S.ord = null; S.by = []; S.ptsKey = '';
     document.querySelectorAll('#rows .pt').forEach(function (el) { el.value = ''; });
   },
   up: function (v) { if (S.pending) S.ord = raised(S.pending.r.order, S.pending.pts, Number(v)); },
   gup: function (v) {
+    S.edit = null;
     const p = v.split(':'), g = S.ses[S.players].games[Number(p[0])];
     const r = settle(g.pts, g.cfg, { ord: raised(g.order, g.pts, Number(p[1])), by: g.by });
     g.res = r.res; g.rank = r.rank; g.order = r.order;
   },
-  del: function (v) {
-    if (S.arm !== 'del' + v) { S.arm = 'del' + v; return; }
-    S.ses[S.players].games.splice(Number(v), 1); S.arm = null;
-  },
+  curEdit: function (v) { A.edit('cur'); A.edGame(v); S.openEdit = true; },
   reset: function () {
     if (S.arm !== 'reset') { S.arm = 'reset'; return; }
-    S.ses[S.players].games = []; S.ses[S.players].chips = new Array(S.players).fill(0); S.arm = null;
+    S.ses[S.players].games = []; S.ses[S.players].chips = new Array(S.players).fill(0); S.arm = null; S.edit = null;
   },
   archive: function () {
     const n = S.players, ses = S.ses[n], c = S.cfg[n];
     if (!ses.games.length && !ses.chips.some(function (x) { return x !== 0; })) return;
+    if (S.arm !== 'archive') { S.arm = 'archive'; return; }
+    S.arm = null; S.edit = null;
+    S.histMsg = (ses.games.length ? ses.games.length + '半荘を' : '') + '履歴に移しました。';
     S.archive.push({
       id: newId(), date: (ses.games[0] && ses.games[0].t) || Date.now(), names: ses.names.slice(),
       games: ses.games, chips: ses.chips.slice(), rate: Number(c.rate) || 0, chipPt: Number(c.chipPt) || 0
@@ -1445,7 +1468,7 @@ const A = {
   edGame: function (v) {
     const e = S.edit, a = editMatch();
     e.msg = '';
-    if (v === '') { e.gi = null; return; }
+    if (v === '') { closeGame(''); return; }
     const g = a.games[Number(v)], n = a.names.length;
     const near = a.games.filter(function (x) { return x.cfg; }).map(function (x) { return x.cfg; });
     e.gi = Number(v);
@@ -1463,13 +1486,13 @@ const A = {
     const games = a.games.slice();
     games[e.gi] = makeGame(e.ok.pts, e.rule.cfg, e.ord, e.by, games[e.gi].t);
     saveMatch(Object.assign({}, a, { games: games }));
-    e.msg = (e.gi + 1) + '半荘目を直しました。'; e.gi = null;
+    closeGame((e.gi + 1) + '半荘目を直しました。');
   },
   edel: function () {
     if (S.arm !== 'edel') { S.arm = 'edel'; return; }
     const e = S.edit;
     saveMatch(removeGame(editMatch(), e.gi));
-    e.msg = (e.gi + 1) + '半荘目を消しました。'; e.gi = null; S.arm = null;
+    closeGame((e.gi + 1) + '半荘目を消しました。'); S.arm = null;
   },
   edNames: function () {
     const e = S.edit;
@@ -1580,6 +1603,12 @@ function render(focusKey) {
   renderSettle();
   renderHistory();
   renderYakuman();
+  if (S.openEdit) { // 直す欄は表の下に出るので、見える位置まで動かす
+    S.openEdit = false;
+    const ed = $('#history .mergebox');
+    if (ed) ed.scrollIntoView({ block: 'center' });
+    return;
+  }
   if (focusKey) {
     const els = document.querySelectorAll('[data-a]');
     for (let i = 0; i < els.length; i++) {
@@ -1592,7 +1621,7 @@ document.addEventListener('click', function (e) {
   const b = e.target.closest('[data-a]');
   if (!b || b.disabled) return;
   const a = b.dataset.a, v = b.dataset.v;
-  if (a !== 'del' && a !== 'reset' && a !== 'hdel' && a !== 'edel' && a !== 'ydel') S.arm = null;
+  if (a !== 'archive' && a !== 'reset' && a !== 'hdel' && a !== 'edel' && a !== 'ydel') S.arm = null;
   S.histMsg = ''; S.yMsg = '';
   if (a === 'tab') { S.merge = null; S.cut = null; S.edit = null; }
   A[a](v);
